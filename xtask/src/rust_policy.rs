@@ -564,7 +564,7 @@ fn include_findings(root: &Path, path: &str, source: &str) -> Vec<Finding> {
     };
     let mut findings = Vec::new();
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new(""));
-    visit_file_references(tokens, false, &mut |kind, line, literal| {
+    visit_file_references(tokens, false, false, &mut |kind, line, literal| {
         let allowed = literal.is_some_and(|literal| {
             let value = literal.value();
             let target = Path::new(&value);
@@ -583,23 +583,82 @@ fn include_findings(root: &Path, path: &str, source: &str) -> Vec<Finding> {
         });
         if !allowed {
             findings.push(Finding::at(path, Some(line), format!(
-                "{kind} must resolve through a relative string literal to a file under crates/, spikes/ or xtask/"
+                "{kind} must resolve through a relative string literal to a file under crates/, spikes/ or xtask/ (generated Rust may use include!(concat!(env!(\"OUT_DIR\"), \"/file.rs\")))"
             )));
         }
     });
     findings
 }
 
+fn is_generated_rust_include(args: &[proc_macro2::TokenTree]) -> bool {
+    use proc_macro2::{Delimiter, TokenTree};
+
+    let [
+        TokenTree::Ident(concat),
+        TokenTree::Punct(bang),
+        TokenTree::Group(concat_args),
+    ] = args
+    else {
+        return false;
+    };
+    if concat != "concat"
+        || bang.as_char() != '!'
+        || concat_args.delimiter() != Delimiter::Parenthesis
+    {
+        return false;
+    }
+    let args: Vec<_> = concat_args.stream().into_iter().collect();
+    let args = match args.split_last() {
+        Some((TokenTree::Punct(comma), rest)) if comma.as_char() == ',' => rest,
+        _ => &args,
+    };
+    let [
+        TokenTree::Ident(env),
+        TokenTree::Punct(bang),
+        TokenTree::Group(env_args),
+        TokenTree::Punct(comma),
+        TokenTree::Literal(suffix),
+    ] = args
+    else {
+        return false;
+    };
+    if env != "env"
+        || bang.as_char() != '!'
+        || env_args.delimiter() != Delimiter::Parenthesis
+        || comma.as_char() != ','
+        || !syn::parse2::<syn::LitStr>(env_args.stream()).is_ok_and(|var| var.value() == "OUT_DIR")
+    {
+        return false;
+    }
+    syn::parse2::<syn::LitStr>(TokenTree::Literal(suffix.clone()).into()).is_ok_and(|suffix| {
+        suffix.value().strip_prefix('/').is_some_and(|relative| {
+            !relative.contains(['\\', ':', '\0'])
+                && relative
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
+        })
+    })
+}
+
 fn visit_file_references(
     stream: proc_macro2::TokenStream,
     in_attribute: bool,
+    mut in_use: bool,
     visit: &mut impl FnMut(&str, usize, Option<syn::LitStr>),
 ) {
     use proc_macro2::{Delimiter, TokenTree};
 
+    // Tokenization discards ordinary comments and keeps literals opaque, including
+    // the string literals to which doc comments are lowered.
     let tokens: Vec<_> = stream.into_iter().collect();
     for (index, token) in tokens.iter().enumerate() {
+        if matches!(token, TokenTree::Punct(p) if p.as_char() == ';') {
+            in_use = false;
+        }
         if let TokenTree::Ident(name) = token {
+            if name == "use" {
+                in_use = true;
+            }
             let spelling = name.to_string();
             let name_text = spelling.strip_prefix("r#").unwrap_or(&spelling);
             let following = tokens.get(index + 1..index + 3);
@@ -612,9 +671,20 @@ fn visit_file_references(
                         if matches!(args.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') {
                             args.pop();
                         }
+                        // Generated Rust is compiled under the build gate (ADV23R5-02).
+                        if name_text == "include" && is_generated_rust_include(&args) {
+                            continue;
+                        }
                         syn::parse2(args.into_iter().collect()).ok()
                     }
-                    _ => None,
+                    _ if in_use
+                        || matches!(index.checked_sub(2).and_then(|i| tokens.get(i..index)),
+                            Some([TokenTree::Punct(first), TokenTree::Punct(second)])
+                                if first.as_char() == ':' && second.as_char() == ':') =>
+                    {
+                        None
+                    }
+                    _ => continue,
                 },
                 "path" if in_attribute => match following {
                     Some([TokenTree::Punct(op), argument]) if op.as_char() == '=' => {
@@ -633,7 +703,12 @@ fn visit_file_references(
                     || matches!(index.checked_sub(2).and_then(|i| tokens.get(i..index)),
                         Some([TokenTree::Punct(hash), TokenTree::Punct(bang)])
                             if hash.as_char() == '#' && bang.as_char() == '!'));
-            visit_file_references(group.stream(), in_attribute || attribute, visit);
+            visit_file_references(
+                group.stream(),
+                in_attribute || attribute,
+                in_use && group.delimiter() == Delimiter::Brace,
+                visit,
+            );
         }
     }
 }
@@ -847,6 +922,7 @@ mod tests {
             r#"include!("../../README.md");"#,
             r#"use std::include_str as inc; inc!("../../README.md");"#,
             r#"use std::{r#include_bytes as inc}; inc!("../../README.md");"#,
+            r#"use std::{include_str};"#,
             r#"r#include_str!("../../README.md");"#,
             r#"std::include_str"#,
             r#"core::include_str!("../../README.md");"#,
@@ -854,9 +930,53 @@ mod tests {
             r##"#[path = "../../README.md"] mod external;"##,
             r##"#[cfg_attr(test, path = "../../README.md")] mod external;"##,
             r#"include_str!(concat!("../../", "README.md"));"#,
+            r#"include!(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"));"#,
+            r#"include!(concat!(env!("OUT_DIR"), "/../README.md"));"#,
+            r#"include!(concat!(env!("OUT_DIR"), "//README.md"));"#,
+            r#"include!(concat!(env!("OUT_DIR"), "/", "generated.rs"));"#,
+            r#"include_str!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
         ] {
             assert_eq!(check(source).len(), 1, "{source}");
         }
+    }
+
+    #[test]
+    fn rust_file_references_ignore_literals_and_comments() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let path = "xtask/tests/build_gate.rs";
+        let source = r###"
+            let include = "include!(concat!(env!(\"OUT_DIR\"), \"/native.rs\"));";
+            let escaped = "\\\"r#include_str!(\"../../README.md\")";
+            let raw = r#"include_bytes!("../../README.md")"#;
+            let bytes = b"include!(\"../../README.md\")";
+            let raw_bytes = br#"#[path = "../../README.md"]"#;
+            let chars = ['"', '\'', '\\', '!', '\u{22}'];
+            let byte_chars = [b'"', b'\'', b'\\', b'!'];
+            // use std::include_str as alias;
+            /* include!("../../README.md"); /* nested */ r#include_str!("bad"); */
+            /// include_bytes!("../../README.md");
+            fn documented() {}
+            include_str!("../../README.md");
+        "###;
+        let findings = include_findings(root, path, source);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(
+            findings[0].line,
+            source
+                .lines()
+                .position(|line| line.trim_start().starts_with("include_str!("))
+                .map(|i| i + 1)
+        );
+    }
+
+    #[test]
+    fn rust_file_references_allow_generated_rust_from_out_dir() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let source = r#"
+            include!(concat!(env!("OUT_DIR"), "/native.rs"));
+            include!(concat!(env!("OUT_DIR"), "/nested/generated.rs",),);
+        "#;
+        assert!(include_findings(root, "xtask/src/rust_policy.rs", source).is_empty());
     }
 
     fn doc(text: &str) -> DocumentMut {
