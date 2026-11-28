@@ -1,5 +1,6 @@
 //! Classify pull-request changes and check GitHub reviews for the current head.
 
+use std::ops::RangeInclusive;
 use std::process::Command;
 
 use serde_json::Value;
@@ -94,39 +95,72 @@ pub(crate) fn in_rust_tree(path: &str) -> bool {
         .any(|prefix| path.starts_with(prefix))
 }
 
-/// Whether the file is a test target, reading Rust contents for inline tests.
-fn is_test_file(path: &str, read: impl FnOnce() -> Result<String, String>) -> Result<bool, String> {
-    if !in_rust_tree(path) && !path.starts_with("tests/") {
-        return Ok(false);
+fn is_integration_test(path: &str, root_package: bool) -> bool {
+    let mut parts = path.split('/');
+    match parts.next() {
+        Some("tests") => root_package,
+        Some("xtask") => parts.next() == Some("tests"),
+        Some("crates" | "spikes") => parts.nth(1) == Some("tests"),
+        _ => false,
     }
-    let (directory, file) = path.rsplit_once('/').unwrap_or(("", path));
-    if file.ends_with(".py") {
-        return Ok(file.starts_with("test_"));
-    }
-    if !file.ends_with(".rs") {
-        return Ok(false);
-    }
-    if directory.split('/').any(|part| part == "tests") {
-        return Ok(true);
-    }
+}
 
-    use syn::visit::Visit as _;
-    #[derive(Default)]
-    struct TestAttribute(bool);
-    impl<'ast> syn::visit::Visit<'ast> for TestAttribute {
-        fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
-            self.0 |= attr.path().is_ident("test")
-                || (attr.path().is_ident("cfg")
-                    && attr
-                        .parse_args::<syn::Ident>()
-                        .is_ok_and(|arg| arg == "test"));
+fn added_line_ranges(diff: &str) -> impl Iterator<Item = RangeInclusive<usize>> + '_ {
+    diff.lines().filter_map(|line| {
+        let header = line.strip_prefix("@@ ")?;
+        let range = header.split_whitespace().nth(1)?.strip_prefix('+')?;
+        let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+        let start = start.parse::<usize>().ok()?;
+        let count = count.parse::<usize>().ok()?;
+        let end = start.checked_add(count.checked_sub(1)?)?;
+        Some(start..=end)
+    })
+}
+
+fn inline_test_changed(source: &str, diff: &str) -> bool {
+    use syn::{spanned::Spanned as _, visit::Visit as _};
+
+    struct TestRanges(Vec<RangeInclusive<usize>>);
+    impl TestRanges {
+        fn record(&mut self, span: proc_macro2::Span) {
+            self.0.push(span.start().line..=span.end().line);
         }
     }
-    let mut found = TestAttribute::default();
-    if let Ok(source) = syn::parse_file(&read()?) {
-        found.visit_file(&source);
+
+    impl<'ast> syn::visit::Visit<'ast> for TestRanges {
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            if item.attrs.iter().any(|attr| attr.path().is_ident("test")) {
+                self.record(item.span());
+            }
+            syn::visit::visit_item_fn(self, item);
+        }
+
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            if item.content.is_some()
+                && item.attrs.iter().any(|attr| {
+                    attr.path().is_ident("cfg")
+                        && attr
+                            .parse_args::<syn::Ident>()
+                            .is_ok_and(|arg| arg == "test")
+                })
+            {
+                self.record(item.span());
+            }
+            syn::visit::visit_item_mod(self, item);
+        }
     }
-    Ok(found.0)
+
+    let Ok(source) = syn::parse_file(source) else {
+        return false;
+    };
+    let mut tests = TestRanges(Vec::new());
+    tests.visit_file(&source);
+    added_line_ranges(diff).any(|added| {
+        tests
+            .0
+            .iter()
+            .any(|test| added.start() <= test.end() && test.start() <= added.end())
+    })
 }
 
 /// A conventional `feat` or `fix` title, with an optional scope and `!`,
@@ -249,10 +283,27 @@ fn paths(listing: &str) -> impl Iterator<Item = &str> {
 
 fn has_test_change(
     listing: &str,
-    mut read: impl FnMut(&str) -> Result<String, String>,
+    root_package: bool,
+    mut read: impl FnMut(&str) -> Result<(String, String), String>,
 ) -> Result<bool, String> {
     for path in paths(listing) {
-        if is_test_file(path, || read(path))? {
+        if path.ends_with(".rs") {
+            if is_integration_test(path, root_package) {
+                return Ok(true);
+            }
+            if in_rust_tree(path) {
+                let (source, diff) = read(path)?;
+                if inline_test_changed(&source, &diff) {
+                    return Ok(true);
+                }
+            }
+        } else if (in_rust_tree(path) || path.starts_with("tests/"))
+            && path.ends_with(".py")
+            && path
+                .rsplit('/')
+                .next()
+                .is_some_and(|file| file.starts_with("test_"))
+        {
             return Ok(true);
         }
     }
@@ -336,12 +387,40 @@ pub fn check(ctx: &Ctx, main: &str, pull: &PullRequest) -> Result<Vec<Finding>, 
                 "--",
             ],
         )?;
-        if !has_test_change(&String::from_utf8_lossy(&test_candidates), |path| {
+        let test_candidates = String::from_utf8_lossy(&test_candidates);
+        let mut root_package = false;
+        if paths(&test_candidates).any(|path| path.starts_with("tests/") && path.ends_with(".rs")) {
+            let manifest = git(&ctx.repo, &["show", &format!("{merged}:Cargo.toml")])?;
+            let manifest = String::from_utf8_lossy(&manifest)
+                .parse::<toml_edit::DocumentMut>()
+                .map_err(|error| format!("Cargo.toml: {error}"))?;
+            root_package = manifest.get("package").is_some_and(Item::is_table_like);
+        }
+        if !has_test_change(&test_candidates, root_package, |path| {
             let body = git(&ctx.repo, &["show", &format!("{merged}:{path}")])?;
-            Ok(String::from_utf8_lossy(&body).into_owned())
+            let diff = git(
+                &ctx.repo,
+                &[
+                    "diff",
+                    "--unified=0",
+                    "--inter-hunk-context=0",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--text",
+                    "--no-renames",
+                    main,
+                    merged,
+                    "--",
+                    &format!(":(literal){path}"),
+                ],
+            )?;
+            Ok((
+                String::from_utf8_lossy(&body).into_owned(),
+                String::from_utf8_lossy(&diff).into_owned(),
+            ))
         })? {
             findings.push(Finding::general(
-                "feat/fix PRs must add or modify a test file",
+                "feat/fix PRs must add or modify test code",
             ));
         }
     }
@@ -456,29 +535,58 @@ mod tests {
 
     #[test]
     fn only_real_test_targets_in_supported_directories_count() {
-        for (path, source) in [
-            ("crates/domain/tests/grid.rs", ""),
-            ("tests/grid.rs", ""),
-            ("spikes/example/test_grid.py", ""),
-            ("xtask/src/lib.rs", "#[cfg(test)] mod tests {}"),
-            ("crates/domain/src/grid.rs", "#[test] fn grid() {}"),
+        let no_source = |_: &str| Ok((String::new(), String::new()));
+        for path in [
+            "crates/domain/tests/grid.rs",
+            "xtask/tests/common/mod.rs",
+            "spikes/example/tests/grid.rs",
+            "spikes/example/test_grid.py",
         ] {
-            assert!(has_test_change(path, |_| Ok(source.to_owned())).expect("test target"));
+            assert!(has_test_change(path, false, no_source).expect("test target"));
         }
-        for (path, source) in [
-            ("docs/tests/grid.rs", "#[test] fn grid() {}"),
-            ("tools/test_grid.py", ""),
-            ("crates/domain/src/tests.rs", "// #[test]"),
-            (
-                "crates/domain/src/grid.rs",
-                r##"const TEXT: &str = "#[cfg(test)]";"##,
-            ),
-            ("spikes/example/tests/grid.py", ""),
-            ("tests/README.md", ""),
-            ("tests/grid.js", ""),
+        for path in [
+            "tests/grid.rs",
+            "crates/tests/grid.rs",
+            "crates/domain/src/tests/grid.rs",
+            "docs/tests/grid.rs",
+            "tools/test_grid.py",
+            "spikes/example/tests/grid.py",
+            "tests/README.md",
+            "tests/grid.js",
         ] {
-            assert!(!has_test_change(path, |_| Ok(source.to_owned())).expect("non-test target"));
+            assert!(!has_test_change(path, false, no_source).expect("non-test target"));
         }
+        assert!(has_test_change("tests/grid.rs", true, no_source).expect("root integration test"));
+    }
+
+    #[test]
+    fn inline_test_changes_must_overlap_test_items() {
+        let source = concat!(
+            "fn production() {}\n",
+            "#[test]\n",
+            "fn grid() {\n",
+            "    assert!(true);\n",
+            "}\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    fn helper() {}\n",
+            "}\n",
+            "#[cfg(test)]\n",
+            "fn test_only_helper() {}\n",
+            "const TEXT: &str = \"#[test]\";\n",
+        );
+        let changed = |diff: &str| {
+            has_test_change("crates/domain/src/grid.rs", false, |_| {
+                Ok((source.to_owned(), diff.to_owned()))
+            })
+            .expect("inline test change")
+        };
+        assert!(changed("@@ -2 +2 @@\n-#[ignore]\n+#[test]"));
+        assert!(changed("@@ -4 +4 @@"));
+        assert!(changed("@@ -7,0 +8,2 @@"));
+        assert!(changed("@@ -0,0 +1,12 @@"));
+        assert!(!changed("@@ -1 +1 @@\n@@ -10,3 +10,3 @@"));
+        assert!(!changed("@@ -4 +3,0 @@"));
     }
 
     #[test]

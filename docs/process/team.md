@@ -51,8 +51,9 @@ workflow file. Keep the workflow name-spoof scan.
 ## Focus: M0
 
 Build M0 features from the [requirements backlog](../requirements/04-requirements.md),
-each with tests. A `feat` or `fix` title requires an added or modified test
-source file. Pause docs and decision PRs unless they unblock a feature. Keep the
+each with tests. A `feat` or `fix` title requires a test change. For Rust, this
+means a change to a crate’s `tests/` directory or added or modified lines
+within a `#[test]` function or a `#[cfg(test)]` module. Pause docs and decision PRs unless they unblock a feature. Keep the
 decisions log for product decisions.
 
 A reviewer finding seen twice becomes a lint rule or a test.
