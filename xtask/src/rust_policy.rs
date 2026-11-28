@@ -598,32 +598,34 @@ fn visit_file_references(
     use proc_macro2::{Delimiter, TokenTree};
 
     let tokens: Vec<_> = stream.into_iter().collect();
-    for window in tokens.windows(3) {
-        let [TokenTree::Ident(name), TokenTree::Punct(op), argument] = window else {
-            continue;
-        };
-        let name_text = name.to_string();
-        let argument = match (name_text.as_str(), op.as_char(), argument) {
-            ("include" | "include_str" | "include_bytes", '!', TokenTree::Group(group)) => {
-                let mut tokens: Vec<_> = group.stream().into_iter().collect();
-                if matches!(tokens.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') {
-                    tokens.pop();
-                }
-                tokens.into_iter().collect()
-            }
-            ("path", '=', TokenTree::Literal(literal)) if in_attribute => {
-                TokenTree::Literal(literal.clone()).into()
-            }
-            ("path", '=', _) if in_attribute => proc_macro2::TokenStream::new(),
-            _ => continue,
-        };
-        visit(
-            &name_text,
-            name.span().start().line,
-            syn::parse2(argument).ok(),
-        );
-    }
     for (index, token) in tokens.iter().enumerate() {
+        if let TokenTree::Ident(name) = token {
+            let spelling = name.to_string();
+            let name_text = spelling.strip_prefix("r#").unwrap_or(&spelling);
+            let following = tokens.get(index + 1..index + 3);
+            let literal = match name_text {
+                "include" | "include_str" | "include_bytes" => match following {
+                    Some([TokenTree::Punct(op), TokenTree::Group(group)])
+                        if op.as_char() == '!' =>
+                    {
+                        let mut args: Vec<_> = group.stream().into_iter().collect();
+                        if matches!(args.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') {
+                            args.pop();
+                        }
+                        syn::parse2(args.into_iter().collect()).ok()
+                    }
+                    _ => None,
+                },
+                "path" if in_attribute => match following {
+                    Some([TokenTree::Punct(op), argument]) if op.as_char() == '=' => {
+                        syn::parse2(argument.clone().into()).ok()
+                    }
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            visit(name_text, name.span().start().line, literal);
+        }
         if let TokenTree::Group(group) = token {
             let attribute = group.delimiter() == Delimiter::Bracket
                 && (matches!(index.checked_sub(1).and_then(|i| tokens.get(i)),
@@ -833,6 +835,7 @@ mod tests {
             check(
                 r#"
             include_str!("../policy/repository.toml",);
+            r#include_str!("../policy/repository.toml");
             #[path = "util.rs"] mod util;
             let path = "../../README.md";
             // include_bytes!("../../README.md");
@@ -842,6 +845,10 @@ mod tests {
         );
         for source in [
             r#"include!("../../README.md");"#,
+            r#"use std::include_str as inc; inc!("../../README.md");"#,
+            r#"use std::{r#include_bytes as inc}; inc!("../../README.md");"#,
+            r#"r#include_str!("../../README.md");"#,
+            r#"std::include_str"#,
             r#"core::include_str!("../../README.md");"#,
             r#"include_bytes!("../../README.md");"#,
             r##"#[path = "../../README.md"] mod external;"##,
