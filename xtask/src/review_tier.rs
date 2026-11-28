@@ -74,6 +74,7 @@ fn tier(path: &str) -> Tier {
     if is_policy_path(path) {
         Tier::Policy
     } else if (!path.contains('/') && path.ends_with(".md"))
+        || (path.starts_with("archive/") && path.ends_with(".md"))
         || (["docs/", "notes/"]
             .iter()
             .any(|prefix| path.starts_with(prefix))
@@ -456,6 +457,7 @@ mod tests {
             "docs/requirements/STATUS.md",
             "notes/draft.txt",
             "README.md",
+            "archive/reviews/old-review.md",
         ] {
             assert_eq!(classify([path]), Tier::Docs, "{path}");
         }
@@ -469,7 +471,7 @@ mod tests {
             "docs/model.json",
             "notes/sample.rs",
             "STATUS",
-            "archive/reviews/old-review.md",
+            "archive/reviews/old-review.txt",
             "apps/web/src/main.ts",
         ] {
             assert_eq!(classify(["docs/roadmap.md", path]), Tier::Product, "{path}");

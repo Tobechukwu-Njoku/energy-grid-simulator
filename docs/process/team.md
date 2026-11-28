@@ -20,7 +20,7 @@ The highest tier across changed paths wins, deleted paths included.
 
 | Tier | Changes | Merge requirements |
 | --- | --- | --- |
-| 0 | Markdown and text under `docs/` or `notes/`, and root Markdown that code does not include | Green CI |
+| 0 | Markdown and text under `docs/` or `notes/`, Markdown under `archive/`, and root Markdown that code does not include | Green CI |
 | 1 | Product code, spikes, tests and everything else | Green CI plus the owner's approval on the current head |
 | 2 | Workflows, xtask, hooks, policy and process, Cargo manifests and lockfiles, toolchain and lint config, build scripts, security, provenance and schema migrations | Tier 1, plus an adversarial review comment from a different vendor than the author |
 
