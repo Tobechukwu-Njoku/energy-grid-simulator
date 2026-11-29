@@ -335,7 +335,7 @@ clarification is tracked in Q-H-7; the D-48 planning floor remains an assumption
 
 ## P. Candidate modelling assumptions and deficit proxies (PR #58)
 
-The following items record open engineering assumptions proposed in `docs/research/m1-deficit-sources.md` to resolve M1 data gaps under D-71. In accordance with AGENTS.md rule 1, these author proxies remain unapproved assumptions until evaluated or decided by the owner.
+The following items record open engineering assumptions proposed in `docs/research/m1-deficit-sources.md` (PR #58) and `docs/research/m1-acquisition-plan.md` (PR #60) to resolve M1 data gaps under D-71. In accordance with AGENTS.md rule 1, these author proxies remain unapproved assumptions until evaluated or decided by the owner.
 
 <a id="q-p-01"></a>
 - [x] **Q-P-01 Post-fault to continuous thermal rating proxy (M1 Deficit 1).**

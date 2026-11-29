@@ -10,8 +10,7 @@ delegates at once. D-78–D-85 (Q-P-01…Q-P-08) are on main; D-86 records the n
 Live queue confirmed on 2026-11-26: #81 is mergeable but lacks current independent/
 adversarial evidence and exact-head owner policy approval; build/scanning checks pass.
 #83 conflicts; #87 fails independent-review and documentation gates. #92 is being rebuilt with only its original net changes on current main (D-88),
-preserving newer review documents; provenance, fresh reviews and policy approval remain required. #59/#60 await #87's
-decisions. #78/#57/#53 remain open for relevance assessment. No failing gate is waived;
+preserving newer review documents; provenance, fresh reviews and policy approval remain required. #59/#60's Q-P decisions (D-78 to D-85) landed on main via #99; #87 closed unmerged. #78/#57/#53 remain open for relevance assessment. No failing gate is waived;
 the coordinator must not merge #81. See `context/threads.md` and `HANDOFF.md` for recovery work.
 
 Coordinator update (2026-11-26): #92 was repaired and pushed at `7a0eb12` as one
@@ -35,8 +34,7 @@ Fable review (`reviews/claude-fable-5-2-2026-11-12.md`) processed in rounds A–
 
 **PR #60 refresh (2026-11-29 UTC):** merged current main by merge commit. Plan
 now cites owner decisions D-78–D-85 (Q-P-01…Q-P-08), which are on main, in place
-of the earlier "unapproved / pending PR #87" wording. All cited D-/FR-/NFR-/Q- IDs
-resolve on main. D-56 tags, scope and sample-only/never raw-commit rules unchanged.
+of the earlier "unapproved / pending PR #87" wording. All cited IDs resolve on main except Q-P-09, added by this PR as an open `ASSUMPTION` question for the 132 kV/100 MVA Z_base conversion. D-56 tags, scope and sample-only/never raw-commit rules unchanged.
 
 **PR #60 adversarial triage and correction (2026-11-19 UTC):** published the
 one-file [triage PR #91](https://github.com/Tobechukwu-Njoku/energy-grid-simulator/pull/91)
