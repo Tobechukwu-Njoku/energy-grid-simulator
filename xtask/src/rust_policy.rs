@@ -553,17 +553,26 @@ pub fn check_include_paths(ctx: &Ctx) -> Result<Vec<Finding>, String> {
                 .ok_or("trusted policy: include_paths.allowed_files entries must be strings")
         })
         .collect::<Result<_, _>>()?;
-    // Tokens may be separated by whitespace, `//` line comments or block comments,
-    // so every gap between tokens accepts all three. Comments are not stripped from
-    // the file first: a stripper could take `//` inside a string literal for a
-    // comment and hide a real include later on that line. A block comment may hold
-    // one nested comment, and a stray `*/` counts as a gap, so deeper nesting such as
-    // `/* /* /* */ */ */` is still crossed. Limitation: at depth three or more, text
-    // other than whitespace or comments between two closing `*/` stops the match.
-    const GAP: &str = r"(?:\s|/\*(?s:[^*/]|\*[^/]|/[^*]|/\*.*?\*/)*?\*/|\*/|//[^\n]*\n)*";
+    // Tokens may be separated by whitespace (including U+200E/U+200F, which rustc
+    // treats as whitespace), `//` line comments or block comments, so every gap
+    // between tokens accepts all of them. Comments are not stripped from the file
+    // first: a stripper could take `//` inside a string literal for a comment and
+    // hide a real include later on that line. The block branch over-matches nested
+    // comments, which only adds false positives. The bare words `include_str` and
+    // `include_bytes`, and `include` in path or rename position, are banned too so
+    // that aliases (`use std::include_str as inc`) and macro arguments are caught.
+    const GAP: &str = r"(?:[\s\u{200E}\u{200F}]|/\*(?s:.*?)\*/|//[^\n]*\n)*";
     let pattern = regex::Regex::new(
-        &r"\b(include|include_str|include_bytes)GAP!|#GAP!?GAP\[GAP(?:r#)?path\b|\b(?:r#)?cfg_attrGAP\("
-            .replace("GAP", GAP),
+        &concat!(
+            r"WB(?:r#)?include_(?:str|bytes)WB",
+            r"|WB(?:r#)?includeGAP!",
+            r"|::GAP(?:r#)?includeWB",
+            r"|WB(?:r#)?includeGAPasWB",
+            r"|#GAP!?GAP\[GAP(?:r#)?pathWB",
+            r"|WB(?:r#)?cfg_attrGAP\(",
+        )
+        .replace("GAP", GAP)
+        .replace("WB", r"(?-u:\b)"),
     )
     .expect("valid include-paths regex");
     let mut findings = Vec::new();

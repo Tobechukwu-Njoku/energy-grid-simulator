@@ -87,7 +87,7 @@ fn include_paths_checks_tracked_text_across_extensions() {
         ),
         (
             "spikes/raw.rs",
-            concat!("r#include_str", "!(\"file.txt\")"),
+            concat!("r#include_", "str", "!(\"file.txt\")"),
             Some(1),
         ),
         (
@@ -97,7 +97,7 @@ fn include_paths_checks_tracked_text_across_extensions() {
         ),
         (
             "spikes/qualified.rs",
-            concat!("core::include_str", "!(\"file.txt\")"),
+            concat!("core::include_", "str", "!(\"file.txt\")"),
             Some(1),
         ),
         (
@@ -112,12 +112,12 @@ fn include_paths_checks_tracked_text_across_extensions() {
         ),
         (
             "spikes/helper.inc",
-            concat!("include_bytes ", "!(\"file.bin\")"),
+            concat!("include_", "bytes ", "!(\"file.bin\")"),
             Some(1),
         ),
         (
             "spikes/block-macro.rs",
-            concat!("include_str/**/", "!(\"x\")"),
+            concat!("include_", "str/**/", "!(\"x\")"),
             Some(1),
         ),
         (
@@ -137,7 +137,7 @@ fn include_paths_checks_tracked_text_across_extensions() {
         ),
         (
             "spikes/line-macro.rs",
-            concat!("include_str // c\n", "!(\"x\")"),
+            concat!("include_", "str // c\n", "!(\"x\")"),
             Some(1),
         ),
         (
@@ -157,12 +157,12 @@ fn include_paths_checks_tracked_text_across_extensions() {
         ),
         (
             "spikes/nested-macro.rs",
-            concat!("include_str/* /* */ */", "!(\"x\")"),
+            concat!("include_", "str/* /* */ */", "!(\"x\")"),
             Some(1),
         ),
         (
             "spikes/nested-deep.rs",
-            concat!("include_str/* /* /* */ x */ */", "!(\"x\")"),
+            concat!("include_", "str/* /* /* */ x */ */", "!(\"x\")"),
             Some(1),
         ),
         (
@@ -176,18 +176,63 @@ fn include_paths_checks_tracked_text_across_extensions() {
             Some(1),
         ),
         (
+            "spikes/block-odd.rs",
+            concat!("include_", "str/***/", "!(\"x\")"),
+            Some(1),
+        ),
+        (
+            "spikes/block-odd-spaced.rs",
+            concat!("include_", "str/* **/", "!(\"x\")"),
+            Some(1),
+        ),
+        (
+            "spikes/lrm.rs",
+            concat!("include_", "str\u{200E}", "!(\"x\")"),
+            Some(1),
+        ),
+        (
+            "spikes/rlm.rs",
+            concat!("#\u{200F}", "[path = \"x\"] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/alias.rs",
+            concat!("use std::include_", "str", " as inc; inc!(\"x\");"),
+            Some(1),
+        ),
+        (
+            "spikes/alias-raw.rs",
+            concat!("use std::{r#include_", "bytes", " as inc}; inc!(\"x\");"),
+            Some(1),
+        ),
+        (
+            "spikes/macro-arg.rs",
+            concat!("m!(include_", "str", ");"),
+            Some(1),
+        ),
+        (
+            "spikes/path-include.rs",
+            concat!("use std::", "include; x!(\"y\");"),
+            Some(1),
+        ),
+        (
+            "spikes/rename-include.rs",
+            concat!("use std::", "include", " as inc;"),
+            Some(1),
+        ),
+        (
             "spikes/string-slashes.rs",
-            concat!("let s = \"//\"; include_str", "!(\"x\")"),
+            concat!("let s = \"//\"; include_", "str", "!(\"x\")"),
             Some(1),
         ),
         (
             "xtask/src/repository.rs",
-            concat!("include_str", "!(\"file.txt\")"),
+            concat!("include_", "str", "!(\"file.txt\")"),
             None,
         ),
         (
             "docs/example.txt",
-            concat!("include_bytes ", "!(\"file.bin\")"),
+            concat!("include_", "bytes ", "!(\"file.bin\")"),
             None,
         ),
         (
@@ -212,7 +257,7 @@ fn include_paths_checks_tracked_text_across_extensions() {
     repo.commit("test: include path fixtures");
     repo.write(
         "spikes/untracked.inc",
-        concat!("include_bytes ", "!(\"file.bin\")"),
+        concat!("include_", "bytes ", "!(\"file.bin\")"),
     );
 
     let found = rust_policy::check_include_paths(&ctx(&repo)).expect("check");
