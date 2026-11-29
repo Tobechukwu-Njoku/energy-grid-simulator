@@ -261,13 +261,59 @@ mod tests {
             description.require(&[]),
             Err(CapabilityError::BackendUnavailable { .. })
         ));
+        let error = description
+            .require(&[Feature::Milp])
+            .expect_err("unavailability takes precedence over unsupported features");
+        assert_eq!(
+            error,
+            CapabilityError::BackendUnavailable {
+                backend: "test-lp",
+                reason: "not linked".into(),
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "solver backend `test-lp` is unavailable: not linked"
+        );
     }
 
     #[test]
     fn supported_request_succeeds() {
+        assert_eq!(lp_only(Availability::Available).require(&[]), Ok(()));
         assert_eq!(
             lp_only(Availability::Available).require(&[Feature::Lp, Feature::LpDuals]),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn first_unsupported_feature_follows_request_order() {
+        assert_eq!(
+            lp_only(Availability::Available).require(&[
+                Feature::Lp,
+                Feature::Interrupt,
+                Feature::Milp
+            ]),
+            Err(CapabilityError::Unsupported {
+                backend: "test-lp",
+                feature: Feature::Interrupt,
+            })
+        );
+    }
+
+    #[test]
+    fn feature_names_and_order_are_stable() {
+        assert_eq!(
+            Feature::ALL.map(Feature::name),
+            [
+                "lp",
+                "milp",
+                "lp_duals",
+                "incremental_rows",
+                "basis_save_restore",
+                "interrupt",
+                "infeasibility_diagnosis",
+            ]
         );
     }
 
