@@ -533,7 +533,11 @@ pub fn check_sources(ctx: &Ctx) -> Result<Vec<Finding>, String> {
     }
 }
 
-/// Checks every tracked file in the Rust trees for literal file references.
+/// Checks every tracked file in the Rust trees for literal file references: the
+/// include macros, `#[path]` and `cfg_attr`, assembler includes (`.incbin`,
+/// `.include`, `global_asm`), `debugger_visualizer`, and macro calls or attributes
+/// whose name comes from a metavariable. Proc macros remain a limitation, governed
+/// by dependency review.
 ///
 /// # Errors
 ///
@@ -570,6 +574,11 @@ pub fn check_include_paths(ctx: &Ctx) -> Result<Vec<Finding>, String> {
             r"|WB(?:r#)?includeGAPasWB",
             r"|#GAP!?GAP\[GAP(?:r#)?pathWB",
             r"|WB(?:r#)?cfg_attrGAP\(",
+            r"|\$GAP(?:r#)?\w+GAP!",
+            r"|\)GAP[*+?]GAP!",
+            r"|#GAP!?GAP\[GAP\$",
+            r"|WB(?:incbin|global_asm|debugger_visualizer)WB",
+            r"|\.includeWB",
         )
         .replace("GAP", GAP)
         .replace("WB", r"(?-u:\b)"),

@@ -845,4 +845,4 @@ it would run the PR's copy of the workflow; re-run the job after a review.
 `merge-gates` and `review-tier`. Enable repository auto-merge. The previous
 review reports and triage records are preserved in the [archive](../../../archive/reviews/).
 
-The include-paths check matches literal spellings in tracked files. Proc macros and identifier-pasting crates are governed by dependency review (deny.toml and tier 2).
+The include-paths check matches literal spellings in tracked files: include macros, `#[path]`, `cfg_attr`, assembler includes (`.incbin`, `.include`, `global_asm`), `debugger_visualizer`, and macro calls or attributes named by a metavariable. Proc macros and identifier-pasting crates are governed by dependency review (deny.toml and tier 2).

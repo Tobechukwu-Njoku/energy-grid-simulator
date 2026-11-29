@@ -221,6 +221,39 @@ fn include_paths_checks_tracked_text_across_extensions() {
             Some(1),
         ),
         (
+            "spikes/meta-call.rs",
+            concat!("macro_rules! m { ($m:ident) => { $", "m!(\"x\") } }"),
+            Some(1),
+        ),
+        (
+            "spikes/meta-repeat.rs",
+            concat!("macro_rules! m { ($($p:tt)*) => { $($p)", "*!(\"x\") } }"),
+            Some(1),
+        ),
+        (
+            "spikes/meta-attr.rs",
+            concat!(
+                "macro_rules! m { ($a:ident) => { #[",
+                "$a = \"x\"] mod x; } }"
+            ),
+            Some(1),
+        ),
+        (
+            "spikes/asm-bin.rs",
+            concat!("global_", "asm!(\".inc", "bin \\\"x\\\"\");"),
+            Some(1),
+        ),
+        (
+            "spikes/asm-include.rs",
+            concat!("core::arch::asm!(\".", "include \\\"x\\\"\");"),
+            Some(1),
+        ),
+        (
+            "spikes/visualizer.rs",
+            concat!("#![debugger_", "visualizer(gdb_script_file = \"x\")]"),
+            Some(1),
+        ),
+        (
             "spikes/string-slashes.rs",
             concat!("let s = \"//\"; include_", "str", "!(\"x\")"),
             Some(1),
