@@ -12,4 +12,5 @@ and [accepted ADRs](docs/architecture/adr/). Follow the [team and review process
 - Prefer mature open-source tools and the highest-performance option that fits the accepted
   architecture. Use the D-65 target system for heavy builds, databases and benchmarks.
 - Keep commits small and push after each meaningful step unless the task calls for local work.
+- The bot account never pushes `.github/workflows` changes; after review, the managing session pushes them with owner credentials.
   Use the machine account for PRs. See [Contributing](CONTRIBUTING.md) for local setup and CI.
