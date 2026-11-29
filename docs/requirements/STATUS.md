@@ -1,6 +1,6 @@
 # STATUS
 
-_Last updated: 2026-11-26_
+_Last updated: 2026-11-29_
 
 **Coordinator recovery (2026-11-26, D-86):** GPT 6.2 Sol now leads the bulk of work,
 including code. Claude is reserved for focused cross-provider reviews of GPT PRs;
@@ -50,7 +50,7 @@ as detailed in the inventory and specification. Full FR-2 release evidence stays
 M5; client/runtime obligations stay at their allocated later stages. This session
 changes documentation only and does not alter decisions, requirements or roadmap.
 
-**PR #59 refresh (2026-11-29 UTC):** merged main `1b57def`; the AT-M1-31 review-evidence note now defers to `docs/process/team.md` (D-28/D-53/D-54 as amended by D-91, D-74); accepted proxies D-78–D-85 reconciled in the specification. Documentation only; no M1 execution claimed.
+**PR #59 refresh (2026-11-29 UTC):** merged main `1b57def`; the AT-M1-31 review-evidence note now defers to `docs/process/team.md` (D-28/D-53/D-54 as amended by D-91, D-74); D-78–D-85 reconciled in the specification. D-78–D-85 are now in the decisions log, superseding the earlier note that they were pending in PR #87. Documentation only; no M1 execution claimed.
 
 **PR #59 review revision (2026-11-19 UTC):** merged main `b13145f`, retaining both STATUS histories. Reconciled section-Q references, sample-only fixture placement, standby losses, inferred-rating and ohms/pu oracles, binary64 boundaries, FX units, NI assumption Q-Q-4, both years’ DST and PR #58 candidate evidence. D-53/D-54 cited; the requested later review-evidence decision is absent from the source log (which ends at D-76), so no decision or header is invented. Validation: git diff --check and GitHub documentation/provenance gates passed on the substantive revision. Local cargo xtask docs was stopped during slow tooling compilation; no M1 execution claimed.
 
