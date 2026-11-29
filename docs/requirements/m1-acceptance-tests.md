@@ -644,10 +644,11 @@ redistribution package as well; a clean working tree alone cannot pass the test.
 
 ## Target-runner activation tests
 
-Review-evidence authority: D-53/D-54 supply exact-head review and triage rules.
-The review requests a later review-evidence decision, but the source decisions log
-ends at D-76; no absent decision is cited or inferred. The current trusted CI
-review-evidence gate remains applicable independently of that missing citation.
+Review-evidence authority: D-28/D-53/D-54 supply the cross-provider independent
+and adversarial review, exact-head and triage rules; current reviewer roles are
+defined in [docs/process/team.md](../process/team.md), not restated here. These
+tests exercise the trusted CI review-evidence gate as it stands, whatever its
+current evidence format.
 
 ### AT-M1-31 — Exact-SHA admission and untrusted dispatch denial
 
