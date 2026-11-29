@@ -553,9 +553,10 @@ pub fn check_include_paths(ctx: &Ctx) -> Result<Vec<Finding>, String> {
                 .ok_or("trusted policy: include_paths.allowed_files entries must be strings")
         })
         .collect::<Result<_, _>>()?;
-    let pattern =
-        regex::Regex::new(r"\b(include|include_str|include_bytes)\s*!|#\s*!?\s*\[\s*path\b")
-            .expect("valid include-paths regex");
+    let pattern = regex::Regex::new(
+        r"\b(include|include_str|include_bytes)\s*!|#\s*!?\s*\[\s*path\b|\bcfg_attr\s*\(",
+    )
+    .expect("valid include-paths regex");
     let mut findings = Vec::new();
     for path in tracked(&ctx.repo)? {
         if !crate::review_tier::in_rust_tree(&path) || allowed.contains(path.as_str()) {
@@ -563,13 +564,20 @@ pub fn check_include_paths(ctx: &Ctx) -> Result<Vec<Finding>, String> {
         }
         let source =
             std::fs::read(ctx.repo.join(&path)).map_err(|error| format!("{path}: {error}"))?;
-        for (index, line) in String::from_utf8_lossy(&source).lines().enumerate() {
-            if pattern.is_match(line) {
+        let source = String::from_utf8_lossy(&source);
+        let mut offset = 0;
+        let mut line = 1;
+        let mut reported_line = 0;
+        for matched in pattern.find_iter(&source) {
+            line += source[offset..matched.start()].matches('\n').count();
+            offset = matched.start();
+            if line != reported_line {
                 findings.push(Finding::at(
                     &path,
-                    Some(index + 1),
-                    "include!/include_str!/include_bytes!/#[path] is not allowed; add the file to [include_paths].allowed_files in xtask/policy/repository.toml (tier 2, owner review) if it is genuinely needed",
+                    Some(line),
+                    "include!/include_str!/include_bytes!/#[path]/cfg_attr are not allowed; add the file to [include_paths].allowed_files in xtask/policy/repository.toml (tier 2, owner review) if it is genuinely needed",
                 ));
+                reported_line = line;
             }
         }
     }
