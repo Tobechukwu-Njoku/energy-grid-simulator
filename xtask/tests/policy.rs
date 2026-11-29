@@ -116,6 +116,71 @@ fn include_paths_checks_tracked_text_across_extensions() {
             Some(1),
         ),
         (
+            "spikes/block-macro.rs",
+            concat!("include_str/**/", "!(\"x\")"),
+            Some(1),
+        ),
+        (
+            "spikes/block-hash.rs",
+            concat!("#/**/", "[path = \"x\"] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/block-bracket.rs",
+            concat!("#[/**/", "path = \"x\"] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/block-cfg-attr.rs",
+            concat!("#[cfg_attr/**/", "(all(), path = \"x\")] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/line-macro.rs",
+            concat!("include_str // c\n", "!(\"x\")"),
+            Some(1),
+        ),
+        (
+            "spikes/line-hash.rs",
+            concat!("# // c\n", "[path = \"x\"] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/line-bracket.rs",
+            concat!("#[ // c\n", "path = \"x\"] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/line-cfg-attr.rs",
+            concat!("#[cfg_attr // c\n", "(all(), path = \"x\")] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/nested-macro.rs",
+            concat!("include_str/* /* */ */", "!(\"x\")"),
+            Some(1),
+        ),
+        (
+            "spikes/nested-deep.rs",
+            concat!("include_str/* /* /* */ x */ */", "!(\"x\")"),
+            Some(1),
+        ),
+        (
+            "spikes/raw-path.rs",
+            concat!("#[r#", "path = \"x\"] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/raw-cfg-attr.rs",
+            concat!("#[r#cfg_attr", "(all(), path = \"x\")] mod x;"),
+            Some(1),
+        ),
+        (
+            "spikes/string-slashes.rs",
+            concat!("let s = \"//\"; include_str", "!(\"x\")"),
+            Some(1),
+        ),
+        (
             "xtask/src/repository.rs",
             concat!("include_str", "!(\"file.txt\")"),
             None,
