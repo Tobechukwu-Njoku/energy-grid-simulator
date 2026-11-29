@@ -15,7 +15,14 @@ and NFR-12.AC1/AC2**: ten requirement IDs. Decisions are authoritative in
 [0002](../architecture/adr/0002-network-and-scenario-data-model.md),
 [0001](../architecture/adr/0001-repo-layout-and-ci-gates.md) and
 [0005](../architecture/adr/0005-execution-topology.md) refine the contracts.
-The [PR #58 deficit analysis](../research/m1-deficit-sources.md) supplies candidate evidence; its proxies are now accepted proxies (D-78–D-85), still labelled ASSUMPTION and still awaiting data.
+The [PR #58 deficit analysis](../research/m1-deficit-sources.md) supplies candidate evidence. Its Q-P items are now decided (D-78–D-85):
+D-78 (asset-class rating proxies), D-79 (ROI rooftop PV interpolation), D-80
+(HVDC loss model with a labelled proxy), D-82 (thermal efficiency/VOM proxies)
+and D-84 (PV temperature derating) are accepted proxies, still labelled
+ASSUMPTION and still awaiting data; D-83 makes multi-level ERA5 hub-height wind
+the main path, with power-law shear as a labelled fallback only; D-85 is a
+fuel/carbon resampling policy; D-81 makes MILP unit commitment the wholesale
+baseline, with an SRMC merit order as a diagnostic only.
 The [M1 data inventory](../research/m1-data-inventory.md) identifies candidate
 sources and deficits; a source listing or cached download is not ingest acceptance.
 
@@ -23,6 +30,8 @@ ASSUMPTION: M1 proves ingest, network representation and runner activation, with
 runtime obligations staged as in the roadmap. FR-4's actual client/UI round trip,
 FR-5's optimised non-stationary schedules, NFR-1's solver reruns and NFR-2's
 MILP/price certificates remain later evidence, not waived criteria (Q-Q-1).
+MILP unit commitment is the wholesale baseline (D-81); no M1 case runs or
+certifies clearing, and an SRMC merit-order result is never accepted as baseline evidence.
 No whole-requirement completion is inferred from foundation tests. Full FR-2
 release evidence remains M5; synthetic/reduced success cannot satisfy D-32/D-60.
 
@@ -143,9 +152,15 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   D-78 selects asset-class proxies differentiated by cable/overhead line and
   voltage class; the universal multiplier is its sensitivity comparison. Use
   0.88 × a synthetic 100 MVA post-fault rating = 88 MVA continuous proxy.
-  An asset-class variant applies a declared synthetic per-class proxy to one
-  cable and one overhead branch at different voltage classes and records the
-  class, proxy value and its delta against the 0.88 comparison. Preserve the original
+  **Asset-class variant (D-78):** a 2×2 fixture of branches with a synthetic
+  100 MVA post-fault rating and declared synthetic class multipliers: cable
+  400 kV 0.90, cable 132 kV 0.85, overhead 400 kV 0.95, overhead 132 kV 0.80.
+  Expected proxies 90/85/95/80 MVA and deltas against the 0.88 comparison
+  +2/−3/+7/−8 MVA, each recorded with its class. A fifth overhead 275 kV branch
+  carries an explicit continuous rating of 70 MVA (post-fault 100 MVA): it keeps
+  70 MVA with method `explicit` and must NOT receive a proxy, because D-78
+  applies only until explicit continuous ratings are acquired. Applying a proxy
+  to it fails. The class values are synthetic, not real ETYS proxies. Preserve the original
   rating type, method, units, source and question reference; admit only as an
   explicitly inferred draft parameter, never a verified commissioned rating.
   Dropping the inferred label rejects accepted-use admission (also AT-M1-7).
@@ -192,12 +207,21 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   excludes onshore branch losses; idle-flow loss is zero in this synthetic model.
 - **Steps:** Convert each directional record into signed endpoint injections and
   MWh; reconcile the two markets jointly; inject negative loss, receiving>sending,
-  duplicate onshore loss, and missing directional coefficient variants.
+  duplicate onshore loss, and two missing-coefficient variants (below).
 - **Pass/fail:** Forward withdrawals/receipts/loss are 50/48.5/1.5 MWh; reverse
   40/39/1 MWh. Sending equals receiving plus losses within epsP/epsE for each
   interval; joint ledger counts each loss once. Invalid variants reject or remain
   explicitly unready, never receive an invented zero/default physical loss.
   These arbitrary synthetic coefficients establish no real-link loss factors.
+- **Missing coefficients, no proxy declared:** the record rejects or remains
+  explicitly unready; no zero/default loss is invented.
+- **Missing coefficients, D-80 proxy declared:** ASSUMPTION: [Q-P-03] apply
+  0.75 % per converter plus 0.30 %/100 km of cable, as a fraction of sending
+  power. Base 100 MW sending, two converters, 50 km cable: loss
+  2×0.75 % + 0.5×0.30 % = 1.65 % = 1.65 MW, receiving 98.35 MW; per 30-min
+  interval 50/49.175/0.825 MWh within epsP/epsE. The record carries the
+  `ASSUMPTION: [Q-P-03]` label and a proxy flag; dropping either rejects it,
+  and it never replaces known calibrated coefficients.
 - **Standby variant (Q-P-03, D-80):** Encode `loss(P) = P_standby + k1*abs(P) + k2*P²`
   with explicit MW/coefficient units, `P_standby=1 MW`, `k1=k2=0` and zero
   transfer. Declare GB as the auxiliary supply endpoint: GB withdraws 1 MW
@@ -361,7 +385,8 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
 
 ### AT-M1-15 — Weather and cost input transformations
 
-- **Covers:** FR-3.AC2/AC4; D-14, D-18, D-23, D-26, D-30, D-35, D-44, D-56, D-57, D-72.
+- **Covers:** FR-3.AC2/AC4; D-14, D-18, D-23, D-26, D-30, D-35, D-44, D-56, D-57, D-72,
+  D-82, D-83, D-84, D-85.
 - **Level:** integration. **Light CI:** Yes (small synthetic arrays).
 - **Preconditions/fixtures:** Synthetic hourly capacity factors 0.25/0.5 for a
   20 MW plant; 100 MW gross demand; fuel 30 GBP/MWh-thermal, heat rate 2,
@@ -375,6 +400,27 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   remain visible; projected DESNZ values are not labelled historical spot outturn.
   Missing parameters/currency mismatch reject ready status. MÉRA ends in 2019;
   no fabricated 2024 data or ERA5 acquisition claim is permitted.
+- **Heat-rate proxy variant (D-82):** ASSUMPTION: [Q-P-05] a CCGT with no heat
+  rate and the D-82 proxy declared uses 52 % efficiency (heat rate 1/0.52) and
+  VOM £4/MWh; with the fuel and carbon inputs above, cost is
+  40/0.52 + 4 = 80.923077 GBP/MWh-electric (±1e-6). An OCGT uses 35 % and
+  £6.50/MWh. The result carries the label and a proxy flag. With no proxy
+  declared, the missing heat rate still rejects ready status.
+- **Fuel/carbon resampling (D-85):** synthetic observations 30 GBP at
+  2024-01-01T00:00Z (published 2024-01-01T12:00Z) and 40 GBP at
+  2024-01-11T00:00Z (published 2024-01-12T00:00Z). Reconstruction interpolates
+  from both sides: 32.5 GBP at 2024-01-03T12:00Z. As-of runs hold steps from
+  release time: with knowledge cut 2024-01-11T12:00Z the value is 30 GBP (the
+  second observation is unpublished); from cut 2024-01-12T00:00Z it is 40 GBP.
+  Original cadence and observed/imputed masks are kept. An as-of value with a
+  missing publication timestamp, or one later than the cut, rejects.
+- **Hub-height wind (D-83):** with a 100 m ERA5 level present, it is used
+  directly and shear is not applied. Only when it is absent, ASSUMPTION:
+  [Q-P-06] power-law shear from a synthetic 5 m/s at 10 m gives 6.9498 m/s
+  onshore (α = 0.143) and 6.4412 m/s offshore (α = 0.11) at 100 m (±1e-4), flagged
+  as fallback.
+- **PV temperature derating (D-84):** ASSUMPTION: [Q-P-07] γ = 0.004 /°C;
+  with a declared synthetic 25 °C reference, a 45 °C cell gives factor 0.92.
 
 ## Scenario and resolution tests
 
@@ -649,10 +695,10 @@ redistribution package as well; a clean working tree alone cannot pass the test.
 
 ## Target-runner activation tests
 
-Review-evidence authority: D-28/D-53/D-54 (as amended by D-91) supply the
-cross-provider independent and adversarial review and triage rules; D-74 the
-exact-head owner approval; current roles are in
-[docs/process/team.md](../process/team.md). These
+Review-evidence authority: D-28/D-53/D-54, with D-53's Gemini part superseded
+by D-91 and D-54 refined by D-86; D-91 for cross-provider and adversarial
+sourcing; D-77 for review-only PRs; D-74 for exact-head owner approval; current
+roles are in [docs/process/team.md](../process/team.md). These
 tests exercise the trusted CI review-evidence gate as it stands, whatever its
 current evidence format.
 
@@ -764,7 +810,7 @@ not itself make a requirement logically untestable or authorise a scope reductio
 | GAP-M1-3 | FR-5.AC1/AC2 duration rounding and NFR-2.AC1/AC2 “local MW scale”/multi-interval tolerance are not operationally defined | **Underspecified oracle / untestable at all boundaries as written.** ASSUMPTION: use the explicit local-scale, per-interval, accumulation and non-aligned-event rules above for draft tests only. Q-Q-3 requests disposition; no test may use whole-network scale to hide local errors or silently round physical durations. |
 | GAP-M1-4 | FR-1.AC1/AC2/AC5; FR-2.AC1–AC4 dated commissioned inventory, denominators, ratings, BMU/GSP mappings and accepted equivalents | Evidence blocked. PR #58 candidates 1.1/1.3 supply ETYS 2024 and November-2024 LTDS evidence paths, not yet a verified fleet; D-78 (Q-P-01) accepts only inferred asset-class rating proxies with a 0.88 sensitivity comparison, not verified ratings. Unit harmonisation includes 174.24-ohm base at 132 kV (AT-M1-29). Remaining gaps include missing DNO denominators, Irish zero ratings and crosswalk deficits. Obtain dated evidence and per-equivalent owner acceptance under D-71. AT-M1-3/7/8 synthetic passes prove only logic; full inventory acceptance stays M5. No new reduced-scope decision assumed (Q-N-3 already answered). |
 | GAP-M1-5 | FR-3 inputs: Irish embedded series, GSP allocation/boundaries, weather, costs, operational vintages, calendar and historic rules | Evidence blocked. Inventory records no ERA5 bytes, MÉRA ending 2019, missing SRMC parameters, unpinned rules/calendars and incomplete Irish decomposition. Pin rights-verified fixtures, transforms and known vintages; declare missing inputs. Raw research-only snapshots cannot become fixtures here. PR #58 candidates 3.1/3.3 identify Sheffield Solar PV_Live and SEAI/ESB microgeneration evidence; Q-P-02, Q-P-05 and Q-P-08 are now accepted as D-79 (ROI rooftop PV interpolation), D-82 (technology heat-rate/VOM proxies) and D-85 (fuel/carbon resampling): accepted proxies still labelled ASSUMPTION and still needing source data, not missing-source claims or verified inputs. Acquired SEMO prices do not resolve these deficits. |
-| GAP-M1-6 | FR-1.AC3 actual directional physical losses and metering conventions | Evidence blocked. All ten links' directional coefficients are MISSING; TLM candidate is unacquired and settlement multipliers cannot silently replace physical loss functions. D-80 (Q-P-03) accepts the standby/linear/quadratic loss model, with a labelled proxy where coefficients are unknown,, exercised synthetically in AT-M1-5. Acquire per-link/date evidence; synthetic coefficients are not defaults. D-71 acquisition/provenance obligation remains, without inventing percentages. |
+| GAP-M1-6 | FR-1.AC3 actual directional physical losses and metering conventions | Evidence blocked. All ten links' directional coefficients are MISSING; TLM candidate is unacquired and settlement multipliers cannot silently replace physical loss functions. D-80 (Q-P-03) accepts the standby/linear/quadratic loss model, with a labelled proxy where coefficients are unknown, exercised synthetically in AT-M1-5. Acquire per-link/date evidence; synthetic coefficients are not defaults. D-71 acquisition/provenance obligation remains, without inventing percentages beyond D-80's labelled proxy. |
 | GAP-M1-7 | FR-21.AC1 / FR-3.AC2 electrical cut-sets, regional unit groups, inertia/SNSP rules and time-varying vintages | Evidence blocked. GIS boundaries provide no signed electrical cut-set, SNSP outturn supplies no ceiling. PR #58 candidate 2.1 cites EirGrid/SONI’s 2024 report: 75% SNSP ceiling and 23,000 MW·s inertia floor throughout 2024; 3 NI + 4 ROI units enduring from 7 April 2024. Use this research-only report as cited candidate evidence for AT-M1-25/26 real-date variants, never a committed fixture. Earlier unit-trial schedules remain UNVERIFIED. Acquire operational rule evidence and map memberships, with exact fallback coverage; unsupported rows remain gaps under D-55/D-71. |
 | GAP-M1-8 | NFR-12.AC1/AC2 actual separate target identity/access/configuration | Environment blocked. Q-N-7/Q-H-7 target details remain pending; D-48 sizing is not target identity. AT-M1-31–34 cannot be satisfied by mocks, policy prose or a coding-container run. Keep heavy B1 disabled until target provision and denial/isolation evidence pass (D-65). |
 
