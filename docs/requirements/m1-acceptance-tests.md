@@ -358,7 +358,7 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
 
 ### AT-M1-13 — Nodal allocation and weather replay of embedded output
 
-- **Covers:** FR-1.AC1, FR-3.AC3/AC4; D-14, D-18, D-26, D-32, D-35, D-44, D-72.
+- **Covers:** FR-1.AC1, FR-3.AC3/AC4; D-14, D-18, D-26, D-32, D-35, D-44, D-72, D-79.
 - **Level:** integration. **Light CI:** Yes.
 - **Preconditions/fixtures:** Synthetic gross 115 MW split over GSPs with weights
   0.6/0.4, initial total embedded output 15 MW and explicit generator/interface
@@ -370,6 +370,14 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   while gross stays 115 MW. Transmission and embedded renewable profiles both
   change and are independently identified. Negative variants reject, with no
   implicit renormalisation or generation counted twice; epsP applies per balance.
+- **ROI rooftop PV interpolation (D-79):** ASSUMPTION: [Q-P-02] synthetic
+  verified annual endpoints 300 MW at 2024-01-01T00:00Z and 500 MW at
+  2025-01-01T00:00Z, interpolated linearly. At 2024-07-01T00:00Z (182/366 days)
+  capacity is 399.453552 MW; scaled by a synthetic utility-profile capacity
+  factor of 0.3, output is 119.836066 MW (each ±1e-6). The endpoints are flagged
+  observed and the interpolated value imputed; the result carries
+  `ASSUMPTION: [Q-P-02]`, and dropping the label or flags rejects it. These
+  values are synthetic, not ESB or PV_Live data.
 
 ### AT-M1-14 — Missing intervals, resampling and unsupported coverage
 
@@ -412,14 +420,18 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   2024-01-01T00:00Z (published 2024-01-01T12:00Z) and 40 GBP at
   2024-01-11T00:00Z (published 2024-01-12T00:00Z). Reconstruction interpolates
   from both sides: 32.5 GBP at 2024-01-03T12:00Z. As-of runs hold steps from
-  release time, all queried at valid time 2024-01-11T06:00Z: with knowledge cut
-  2024-01-11T12:00Z the value is 30 GBP (the second observation is
-  unpublished); with cut 2024-01-12T00:00Z it is 40 GBP. Original cadence and
-  observed/imputed masks are kept. An observation with a missing publication
-  timestamp, or one later than the cut, is excluded; using it fails. A third
-  observation of 50 GBP valid at 2024-01-11T03:00Z with a present but
-  unverified publication timestamp 2024-01-11T04:00Z is also excluded: at cut
-  2024-01-12T00:00Z the query still returns 40 GBP.
+  release time. Rule: an as-of query returns the latest verified observation
+  whose publication time is no later than both the valid time and the knowledge
+  cut. At valid time 2024-01-11T06:00Z the value is 30 GBP at both cut
+  2024-01-11T12:00Z and cut 2024-01-12T00:00Z (the 40 GBP observation is
+  published after the valid time). At valid time 2024-01-12T06:00Z with cut
+  2024-01-12T06:00Z it is 40 GBP. Original cadence and observed/imputed masks
+  are kept. An observation with a missing publication timestamp, or one later
+  than the valid time or cut, is excluded; using it fails. A third observation
+  of 50 GBP valid at 2024-01-11T03:00Z with a present but unverified
+  publication timestamp 2024-01-11T04:00Z is also excluded: at valid time
+  2024-01-11T06:00Z and cut 2024-01-11T12:00Z the query returns 30 GBP;
+  returning 50 GBP means it was wrongly included.
 - **Hub-height wind (D-83):** with a labelled synthetic 100 m ERA5 value of
   7.2 m/s present, it passes through unchanged (7.2 m/s) and shear is not applied. Only when it is absent, ASSUMPTION:
   [Q-P-06] power-law shear from a synthetic 5 m/s at 10 m gives 6.9498 m/s
