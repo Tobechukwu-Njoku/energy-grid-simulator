@@ -9,9 +9,9 @@ delegates at once. D-78–D-85 are now recorded in the decisions log; D-86 recor
 
 Live queue confirmed on 2026-11-26: #81 is mergeable but lacks current independent/
 adversarial evidence and exact-head owner policy approval; build/scanning checks pass.
-#83 conflicts; #87 fails independent-review and documentation gates. #92 is being rebuilt with only its original net changes on current main (D-88),
-preserving newer review documents; provenance, fresh reviews and policy approval remain required. #59/#60 await #87's
-decisions. #78/#57/#53 remain open for relevance assessment. No failing gate is waived;
+#83 conflicts. #92 is being rebuilt with only its original net changes on current main (D-88),
+preserving newer review documents; provenance, fresh reviews and policy approval remain required. #59/#60's Q-P decisions (D-78 to D-85)
+landed on main via #99; #87 closed unmerged. #78/#57/#53 remain open for relevance assessment. No failing gate is waived;
 the coordinator must not merge #81. See `context/threads.md` and `HANDOFF.md` for recovery work.
 
 Coordinator update (2026-11-26): #92 was repaired and pushed at `7a0eb12` as one
