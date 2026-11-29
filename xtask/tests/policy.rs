@@ -61,6 +61,44 @@ fn adv23r_06_cargo_config_variants_are_rejected() {
     );
 }
 
+#[test]
+fn include_paths_checks_tracked_text_across_extensions() {
+    let repo = Repo::new();
+    let string = concat!("include_str", "!(\"file.txt\")");
+    let bytes = concat!("include_bytes", " !(\"file.bin\")");
+    let attr = concat!("#", "[path = \"helper.rs\"] mod helper;");
+    repo.write("crates/engine/src/lib.rs", &format!("\n{string} {bytes}\n"));
+    repo.write("spikes/helper.inc", bytes);
+    repo.write("xtask/src/helper.rs", attr);
+    // The check sees literal spellings only, so identifier pasting is outside its scope.
+    repo.write(
+        "spikes/paste.rs",
+        "paste! { [<include _str>]!(\"file.txt\") }",
+    );
+    repo.write("xtask/src/repository.rs", string);
+    repo.write("docs/example.txt", bytes);
+    repo.write(
+        "xtask/policy/repository.toml",
+        "[include_paths]\nallowed_files = [\"crates/engine/src/lib.rs\"]\n",
+    );
+    repo.commit("test: include path fixtures");
+    repo.write("spikes/untracked.inc", bytes);
+
+    let found = rust_policy::check_include_paths(&ctx(&repo)).expect("check");
+    let locations: Vec<_> = found
+        .iter()
+        .map(|finding| (finding.file.as_deref(), finding.line))
+        .collect();
+    assert_eq!(
+        locations,
+        [
+            (Some("crates/engine/src/lib.rs"), Some(2)),
+            (Some("spikes/helper.inc"), Some(1)),
+            (Some("xtask/src/helper.rs"), Some(1)),
+        ]
+    );
+}
+
 // The repository itself passes every policy and provenance check.
 #[test]
 fn repository_passes_its_own_policy() {

@@ -134,6 +134,16 @@ reason = "ADV23R12-01 header syntax with redacted key data; complete block throu
 [sample_sources]
 "spikes/data/samples/generation-2024.csv" = "generation-mix.csv"
 
+# Exact paths containing compile-time file references or test fixtures.
+[include_paths]
+allowed_files = [
+    "xtask/src/repository.rs",
+    "xtask/src/rust_policy.rs",
+    "xtask/src/secrets.rs",
+    "xtask/src/workflows.rs",
+    "xtask/tests/build_gate.rs",
+]
+
 # Reviewed native solver adapters (ADR 0001, ADR 0003): the only local packages
 # whose library, binary and test targets may allow unsafe code. Each entry names
 # the exact Cargo package AND its repository directory; both must match. A new

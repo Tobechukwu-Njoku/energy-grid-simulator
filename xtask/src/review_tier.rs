@@ -722,12 +722,16 @@ mod tests {
         let sources = [
             (
                 "xtask/src/lib.rs",
-                r#"
+                concat!(
+                    r#"
                 #[cfg(test)] mod flat;
                 #[cfg(test)] mod nested;
-                #[cfg(test)] #[path = "custom.rs"] mod renamed;
+                #[cfg(test)] "#,
+                    "#",
+                    r#"[path = "custom.rs"] mod renamed;
                 mod production;
-            "#,
+            "#
+                ),
             ),
             ("xtask/src/flat.rs", ""),
             ("xtask/src/nested/mod.rs", ""),

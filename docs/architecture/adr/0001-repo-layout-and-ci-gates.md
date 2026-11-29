@@ -844,3 +844,5 @@ it would run the PR's copy of the workflow; re-run the job after a review.
 `review-tier` replaces `independent-review` and `policy-approval`. Main requires
 `merge-gates` and `review-tier`. Enable repository auto-merge. The previous
 review reports and triage records are preserved in the [archive](../../../archive/reviews/).
+
+The include-paths check matches literal spellings in tracked files. Proc macros and identifier-pasting crates are governed by dependency review (deny.toml and tier 2).
