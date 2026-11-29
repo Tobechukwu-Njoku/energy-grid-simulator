@@ -1,7 +1,7 @@
 # M1 acceptance-test specification
 
 Status: specification for implementation; **no tests executed and no M1 pass claimed**.
-Date: 2026-11-19. Source snapshot: main `b13145f` (merged before revision).
+Date: 2026-11-29. Source snapshot: main `1b57def` (merged before revision).
 Stable test IDs are append-only: do not renumber or reuse a retired AT-M1 ID.
 
 ## Authority and exit boundary
@@ -17,9 +17,9 @@ and NFR-12.AC1/AC2**: ten requirement IDs. Decisions are authoritative in
 [0005](../architecture/adr/0005-execution-topology.md) refine the contracts.
 The [PR #58 deficit analysis](../research/m1-deficit-sources.md) supplies candidate evidence. Its Q-P items are now decided (D-78–D-85):
 D-78 (asset-class rating proxies), D-79 (ROI rooftop PV interpolation), D-80
-(HVDC loss model with a labelled proxy), D-82 (thermal efficiency/VOM proxies)
-and D-84 (PV temperature derating) are accepted proxies, still labelled
-ASSUMPTION and still awaiting data; D-83 makes multi-level ERA5 hub-height wind
+(HVDC loss model with a labelled proxy) and D-82 (thermal efficiency/VOM
+proxies) are accepted proxies, still labelled ASSUMPTION and still awaiting
+data; D-84 is a constant PV temperature-derating proxy (γ = 0.004 /°C); D-83 makes multi-level ERA5 hub-height wind
 the main path, with power-law shear as a labelled fallback only; D-85 is a
 fuel/carbon resampling policy; D-81 makes MILP unit commitment the wholesale
 baseline, with an SRMC merit order as a diagnostic only.
@@ -137,7 +137,7 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
 
 ### AT-M1-2 — Invalid graph and ambiguous mapping rejection
 
-- **Covers:** FR-1.AC1; D-11, D-18, D-32, D-44, D-72.
+- **Covers:** FR-1.AC1; D-11, D-18, D-32, D-44, D-72, D-78.
 - **Level:** integration. **Light CI:** Yes.
 - **Preconditions/fixtures:** Independent F-NET variants: dangling endpoint, duplicate
   entity UUID, ambiguous BMU/GSP alias, unexplained disconnected demand, incompatible
@@ -199,7 +199,7 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
 ### AT-M1-5 — Directional interconnector losses and endpoint ledgers
 
 - **Covers:** FR-1.AC3, NFR-2.AC1/AC2/AC3 (arithmetic); D-11, D-26, D-28,
-  D-32, D-38, D-40, D-72.
+  D-32, D-38, D-40, D-72, D-80.
 - **Level:** unit. **Light CI:** Yes.
 - **Preconditions/fixtures:** Synthetic 30-min GB→SEM sending 100 MW, converter
   loss 1 MW plus cable loss 2 MW, receiving 97 MW; reverse-direction sending
@@ -215,11 +215,13 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   These arbitrary synthetic coefficients establish no real-link loss factors.
 - **Missing coefficients, no proxy declared:** the record rejects or remains
   explicitly unready; no zero/default loss is invented.
-- **Missing coefficients, D-80 proxy declared:** ASSUMPTION: [Q-P-03] apply
-  0.75 % per converter plus 0.30 %/100 km of cable, as a fraction of sending
-  power. Base 100 MW sending, two converters, 50 km cable: loss
-  2×0.75 % + 0.5×0.30 % = 1.65 % = 1.65 MW, receiving 98.35 MW; per 30-min
-  interval 50/49.175/0.825 MWh within epsP/epsE. The record carries the
+- **Missing coefficients, D-80 proxy declared:** ASSUMPTION: [Q-P-03] apply the
+  multiplicative proxy of PR #58 candidate 4.3:
+  `P_recv = P_send × (1 − L_conv) × (1 − L_cable) × (1 − L_conv)`, with
+  L_conv = 0.0075 per converter and L_cable = 0.003 × (d / 100 km).
+  Base 100 MW sending, two converters, 50 km cable (L_cable = 0.0015):
+  receiving 98.357867 MW and loss 1.642133 MW; per 30-min interval
+  50/49.178933/0.821067 MWh (sent/received/loss), each within ±1e-6. The record carries the
   `ASSUMPTION: [Q-P-03]` label and a proxy flag; dropping either rejects it,
   and it never replaces known calibrated coefficients.
 - **Standby variant (Q-P-03, D-80):** Encode `loss(P) = P_standby + k1*abs(P) + k2*P²`
@@ -400,27 +402,33 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   remain visible; projected DESNZ values are not labelled historical spot outturn.
   Missing parameters/currency mismatch reject ready status. MÉRA ends in 2019;
   no fabricated 2024 data or ERA5 acquisition claim is permitted.
-- **Heat-rate proxy variant (D-82):** ASSUMPTION: [Q-P-05] a CCGT with no heat
-  rate and the D-82 proxy declared uses 52 % efficiency (heat rate 1/0.52) and
+- **Heat-rate proxy variant (D-82):** ASSUMPTION: [Q-P-05] a CCGT missing BOTH
+  heat rate and VOM, with the D-82 proxy declared, uses 52 % efficiency (heat rate 1/0.52) and
   VOM £4/MWh; with the fuel and carbon inputs above, cost is
-  40/0.52 + 4 = 80.923077 GBP/MWh-electric (±1e-6). An OCGT uses 35 % and
-  £6.50/MWh. The result carries the label and a proxy flag. With no proxy
+  40/0.52 + 4 = 80.923077 GBP/MWh-electric (±1e-6). An OCGT missing both
+  uses 35 % and £6.50/MWh: 40/0.35 + 6.5 = 120.785714 GBP/MWh-electric (±1e-6). The result carries the label and a proxy flag. With no proxy
   declared, the missing heat rate still rejects ready status.
 - **Fuel/carbon resampling (D-85):** synthetic observations 30 GBP at
   2024-01-01T00:00Z (published 2024-01-01T12:00Z) and 40 GBP at
   2024-01-11T00:00Z (published 2024-01-12T00:00Z). Reconstruction interpolates
   from both sides: 32.5 GBP at 2024-01-03T12:00Z. As-of runs hold steps from
-  release time: with knowledge cut 2024-01-11T12:00Z the value is 30 GBP (the
-  second observation is unpublished); from cut 2024-01-12T00:00Z it is 40 GBP.
-  Original cadence and observed/imputed masks are kept. An as-of value with a
-  missing publication timestamp, or one later than the cut, rejects.
-- **Hub-height wind (D-83):** with a 100 m ERA5 level present, it is used
-  directly and shear is not applied. Only when it is absent, ASSUMPTION:
+  release time, all queried at valid time 2024-01-11T06:00Z: with knowledge cut
+  2024-01-11T12:00Z the value is 30 GBP (the second observation is
+  unpublished); with cut 2024-01-12T00:00Z it is 40 GBP. Original cadence and
+  observed/imputed masks are kept. An observation with a missing publication
+  timestamp, or one later than the cut, is excluded; using it fails. A third
+  observation of 50 GBP valid at 2024-01-11T03:00Z with a present but
+  unverified publication timestamp 2024-01-11T04:00Z is also excluded: at cut
+  2024-01-12T00:00Z the query still returns 40 GBP.
+- **Hub-height wind (D-83):** with a labelled synthetic 100 m ERA5 value of
+  7.2 m/s present, it passes through unchanged (7.2 m/s) and shear is not applied. Only when it is absent, ASSUMPTION:
   [Q-P-06] power-law shear from a synthetic 5 m/s at 10 m gives 6.9498 m/s
   onshore (α = 0.143) and 6.4412 m/s offshore (α = 0.11) at 100 m (±1e-4), flagged
   as fallback.
-- **PV temperature derating (D-84):** ASSUMPTION: [Q-P-07] γ = 0.004 /°C;
-  with a declared synthetic 25 °C reference, a 45 °C cell gives factor 0.92.
+- **PV temperature derating (D-84):** ASSUMPTION: [Q-P-07] γ = 0.004 /°C with
+  the 25 °C STC reference of Q-P-07: a 45 °C cell gives factor 0.92 (±1e-9).
+  The result carries the `ASSUMPTION: [Q-P-07]` label and a proxy flag;
+  dropping either rejects it.
 
 ## Scenario and resolution tests
 
