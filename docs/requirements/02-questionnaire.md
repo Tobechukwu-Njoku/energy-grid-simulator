@@ -393,3 +393,9 @@ The following items record open engineering assumptions proposed in `docs/resear
   ★ (a), retaining original cadence and observed/imputed masks; every as-of value must have a verified publication timestamp no later than the knowledge cut, including auction-day observations.
   **Answered:** recommendation accepted → D-85 (2026-11-19).
 
+<a id="q-p-09"></a>
+- [ ] **Q-P-09 Per-unit impedance base for imported network data (M1 acquisition plan).**
+  The plan converts 132 kV branch impedances with a 100 MVA system base (`Z_base = 174.24 ohms`). No decision covers this.
+  ASSUMPTION: 100 MVA system base with nominal voltage base; each source's original base is recorded as provenance.
+  Options: (a) 100 MVA system base, nominal voltage base · (b) keep each source's native base and convert at model build · (c) other base chosen per ADR.
+  ★ (a), with original bases retained so (b) remains possible.

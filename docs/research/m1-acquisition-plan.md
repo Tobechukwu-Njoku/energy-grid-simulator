@@ -504,9 +504,9 @@ which preserves publisher URLs, rights evidence and verification limitations.
 | 4.3 SEM TLAF/methodology | Added: [SEM Committee publications](https://www.semcommittee.com/publications/), research-only PC-2/3 / never; C+R+T, P3, FR-1.AC3. Pin 2023/24 and 2024/25 tables; exact filenames remain UNVERIFIED. |
 | 5.1–5.3 Market rules | Added through SRC-26/27/28, research-only / never; C+R, P3. Dated historical rules required; Q-P-04 merit order cannot replace baseline UC (D-81). |
 | 6.1 UKA auctions | Added discovery path to SRC-36a; research-only / never until exact third-party rights confirmed; C+E+T, P4. Do not infer OGL from a GOV.UK page. |
-| 6.2 DESNZ generation costs 2023 | Added: [publisher page](https://www.gov.uk/government/publications/electricity-generation-costs-2023), open-commercial OGL / sample-only; C+E+N, P4, FR-3.AC2 and downstream FR-7.AC2. Heat rates/VOM are future-build assumptions; Q-P-05 technology proxies (D-82) are approved `ASSUMPTION` defaults for the operating fleet, pending unit-specific calibration. |
+| 6.2 DESNZ generation costs 2023 | Added: [publisher page](https://www.gov.uk/government/publications/electricity-generation-costs-2023), open-commercial OGL / sample-only; C+E+N, P4, FR-3.AC2 and downstream FR-7.AC2. Heat rates/VOM are future-build assumptions; Q-P-05 technology proxies (D-82: CCGT 52 %, £4/MWh; OCGT 35 %, £6.50/MWh) are approved `ASSUMPTION: [Q-P-05]` defaults, migrating to unit-specific calibration as plant data is gathered. |
 | 6.3 RO/CfD | Added exact 2024/25 Ofgem notice to SRC-38b and [LCCC register](https://www.lowcarboncontracts.uk/cfd-register/) discovery to SRC-38a; research-only / never until resource-specific rights confirmed; C+E+R, P4/P7. |
-| 7.1 ERA5 multi-level wind | Deferred from credential-free run: CDS account/token required (SRC-39). C+W+T; research-only / never pending exact product rights. Q-P-06 (D-83) requires 100 m plus lower-level wind where available; retain heights and the D-83 fallback shear policy. |
+| 7.1 ERA5 multi-level wind | Deferred from credential-free run: CDS account/token required (SRC-39). C+W+T; research-only / never pending exact product rights. D-83: multi-level ERA5 fields (e.g. 100 m) where available; otherwise the D-83 power-law fallback (α 0.143 onshore / 0.11 offshore, `ASSUMPTION: [Q-P-06]`). Retain the source heights. Lower-level wind fields are an acquisition choice for shear checks, not part of D-83. |
 | 7.2 MIDAS | Deferred: registration/terms gate (SRC-40); research-only / never pending exact dataset grant; C+W+T. |
 | 7.3 Met Éireann hourly stations | Added: [historical station records](https://www.met.ie/climate/available-data/historical-data), research-only / never pending exact station-resource grant (some CC BY 4.0, some custom); C+W+T, P7, FR-3.AC1/4. Public observations complement weather candidates; they do not establish nationwide reanalysis coverage. |
 | 8.1 Irish public holidays | Added [WRC guide](https://www.workplacerelations.ie/en/what_you_should_know/public-holidays/) as SRC-34 alternative to the 403 Citizens Information route; research-only / never under WRC disclaimer; C+K+R, P1/P7. Verify dated 2023/24 statutory/observance rules before calendar admission. |
@@ -520,11 +520,19 @@ not merely a percentage. Also retain evidenced per-link converter counts and
 cable route lengths in km under SRC-32, including source/effective-date and route
 definitions; these inputs feed the D-80 three-term model or, where coefficients are
 unknown, its labelled per-converter/per-100 km proxy. Preserve missing terms as gaps, not invented zeros.
-Q-P-01 rating proxy (D-78) and the 132 kV/100 MVA `Z_base=174.24 ohms` conversion
-need original ratings/types/bases plus inferred-method provenance. Q-P-05 (D-82) and
-Q-P-08 (D-85) require original cost cadence, unit/technology basis and publication
-vintages before any resampling. These assumptions were approved as D-78–D-85; this plan
-introduces no further owner decision or proxy default.
+Q-P-01 rating proxy (D-78: "Continuous branch ratings missing from ETYS Appendix B
+use asset-class proxies differentiated by cable/overhead line and voltage class, with
+sensitivity sweeps against a universal 0.88 × post-fault multiplier, until explicit
+continuous ratings are acquired under D-71") needs original ratings/types plus
+inferred-method provenance.
+`ASSUMPTION: [Q-P-09]` the 132 kV/100 MVA `Z_base=174.24 ohms` per-unit conversion is a
+standard conversion, not an owner-approved choice; acquisition must record each source's
+original voltage/MVA base as provenance.
+Q-P-05 (D-82) and Q-P-08 (D-85: "two-sided interpolation in reconstruction only;
+release-time step-holding for as-of runs") require original cost cadence,
+unit/technology basis and publication vintages before any resampling. Only the Q-P items
+cited with a D-ID here are approved; this plan introduces no further owner decision or
+proxy default.
 
 ## Appendix — excluded credential-gated sources
 
