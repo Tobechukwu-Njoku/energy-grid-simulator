@@ -1,11 +1,11 @@
 # STATUS
 
-_Last updated: 2026-11-26_
+_Last updated: 2026-11-29_
 
 **Coordinator recovery (2026-11-26, D-86):** GPT 6.2 Sol now leads the bulk of work,
 including code. Claude is reserved for focused cross-provider reviews of GPT PRs;
 Gemini is removed (D-91); GPT gathers data and does adversarial reviews (Claude for GPT-authored PRs). Maximum two
-delegates at once. D-78–D-85 remain pending in PR #87; D-86 records the new owner instruction.
+delegates at once. D-78–D-85 (Q-P-01…Q-P-08) are on main; D-86 records the new owner instruction.
 
 Live queue confirmed on 2026-11-26: #81 is mergeable but lacks current independent/
 adversarial evidence and exact-head owner policy approval; build/scanning checks pass.
