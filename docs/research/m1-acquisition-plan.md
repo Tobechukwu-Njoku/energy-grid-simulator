@@ -279,7 +279,7 @@ are ingestion/interpretation dependencies unless specifically called a fetch gat
 - **URL/evidence:** [BritNed](https://www.britned.com/) and [ElecLink](https://www.eleclink.co.uk/), HTTP 200; ElecLink links its verified [loss-factor page](https://www.eleclink.co.uk/publications/loss-factor), HTTP 200, advertising a [loss guide PDF](https://cdn.prod.website-files.com/67b2dbc715938e08fe43fee1/67d9d09d90ce7e920a93ee31_ElecLink%20Loss%20Factor%20v2.pdf). Page states 2.9% end-to-end and 1.471% mid-interconnector; **2024 applicability, directional convention and converter/cable decomposition UNVERIFIED**. [Greenlink operations](https://greenlink.ie/operations/) returned 403. No complete 10-link parameter set verified.
 - **Format / cadence / size:** HTML/PDF guidance/filings; updates on operator changes, schedule and bytes **UNVERIFIED**.
 - **Rights / raw commit:** `research-only`, PC-5; **never**.
-- **Manifest / order / requirements:** C+N+R+T; **P3 after SRC-15**, before lossy balance fixtures. FR-1.AC3/5, FR-3.AC2, NFR-2. Keep IFA, IFA2, ElecLink, BritNed, Nemo, NSL, Viking, Moyle, EWIC and Greenlink separate, with both directions and sending/receiving metering boundaries. Acquire each link's evidenced converter count and cable route length in km, with route/segment definition, effective dates and source references; preserve unknowns rather than assume counts or substitute straight-line distance. These are acquisition fields, not approval of a fallback loss formula. Do not apply ElecLink's current figures to other links or invent missing coefficients.
+- **Manifest / order / requirements:** C+N+R+T; **P3 after SRC-15**, before lossy balance fixtures. FR-1.AC3/5, FR-3.AC2, NFR-2. Keep IFA, IFA2, ElecLink, BritNed, Nemo, NSL, Viking, Moyle, EWIC and Greenlink separate, with both directions and sending/receiving metering boundaries. Acquire each link's evidenced converter count and cable route length in km, with route/segment definition, effective dates and source references; preserve unknowns rather than assume counts or substitute straight-line distance. These fields feed the D-80 loss model and its labelled fallback proxy. Do not apply ElecLink's current figures to other links or invent missing coefficients.
 
 ### SRC-33 — GB/NI public holidays
 
@@ -498,15 +498,15 @@ which preserves publisher URLs, rights evidence and verification limitations.
 | 2.3 Operability/Grid Code | Added through SRC-25/26, research-only / never; C+R, P3. Dated clauses and applicability must be verified. |
 | 3.1 Sheffield Solar PV_Live | Added: [PV_Live](https://www.solar.sheffield.ac.uk/pvlive/), open-commercial CC BY 4.0 / sample-only per publisher grant recorded in candidate 3.1; C+T, P3, FR-3.AC3/4. Capture regional/time definitions; no invented Irish observations. |
 | 3.2 NESO historical demand | Added through SRC-29, open-commercial / sample-only; C+T, P3. Preserve ND/embedded/pumping definitions. |
-| 3.3 SEAI/ESB microgeneration | Added via [SEAI renewables statistics](https://www.seai.ie/data-and-insights/seai-statistics/key-statistics/renewables/) and ESB 2023/2024 reports linked in candidate 3.3; SEAI extracts open-commercial OGL Ireland/CC BY 4.0 / sample-only, ESB reports research-only / never; verify each resource grant; C+N+T, P3, FR-3.AC3. Q-P-02 interpolation/scaling is an open assumption, not metered output. |
+| 3.3 SEAI/ESB microgeneration | Added via [SEAI renewables statistics](https://www.seai.ie/data-and-insights/seai-statistics/key-statistics/renewables/) and ESB 2023/2024 reports linked in candidate 3.3; SEAI extracts open-commercial OGL Ireland/CC BY 4.0 / sample-only, ESB reports research-only / never; verify each resource grant; C+N+T, P3, FR-3.AC3. Q-P-02 interpolation/scaling (D-79) is an approved `ASSUMPTION`, not metered output; keep observed vs imputed flags. |
 | 4.1 Ofgem/operator loss methodology | Added alongside SRC-32, research-only / never pending resource-specific rights; C+R+N, P3, FR-1.AC3. Use dated [2024 Ofgem BritNed approval](https://www.ofgem.gov.uk/decision/approval-modified-access-rules-britned-interconnector-pursuant-standard-licence-condition-11a-electricity-interconnector-licence-2024) and operator filings in candidate 4.1. Deemed factors are not physical loss curves. |
 | 4.2 Elexon stack/P278 | Added through SRC-50 (open-commercial / sample-only); C+T+R, P6. P278 settlement TLM=1 for interconnector BMUs is not zero physical loss. |
 | 4.3 SEM TLAF/methodology | Added: [SEM Committee publications](https://www.semcommittee.com/publications/), research-only PC-2/3 / never; C+R+T, P3, FR-1.AC3. Pin 2023/24 and 2024/25 tables; exact filenames remain UNVERIFIED. |
-| 5.1–5.3 Market rules | Added through SRC-26/27/28, research-only / never; C+R, P3. Dated historical rules required; Q-P-04 merit order cannot replace baseline UC. |
+| 5.1–5.3 Market rules | Added through SRC-26/27/28, research-only / never; C+R, P3. Dated historical rules required; Q-P-04 merit order cannot replace baseline UC (D-81). |
 | 6.1 UKA auctions | Added discovery path to SRC-36a; research-only / never until exact third-party rights confirmed; C+E+T, P4. Do not infer OGL from a GOV.UK page. |
-| 6.2 DESNZ generation costs 2023 | Added: [publisher page](https://www.gov.uk/government/publications/electricity-generation-costs-2023), open-commercial OGL / sample-only; C+E+N, P4, FR-3.AC2 and downstream FR-7.AC2. Heat rates/VOM are future-build assumptions; Q-P-05 defaults remain unapproved operating-fleet proxies. |
+| 6.2 DESNZ generation costs 2023 | Added: [publisher page](https://www.gov.uk/government/publications/electricity-generation-costs-2023), open-commercial OGL / sample-only; C+E+N, P4, FR-3.AC2 and downstream FR-7.AC2. Heat rates/VOM are future-build assumptions; Q-P-05 technology proxies (D-82) are approved `ASSUMPTION` defaults for the operating fleet, pending unit-specific calibration. |
 | 6.3 RO/CfD | Added exact 2024/25 Ofgem notice to SRC-38b and [LCCC register](https://www.lowcarboncontracts.uk/cfd-register/) discovery to SRC-38a; research-only / never until resource-specific rights confirmed; C+E+R, P4/P7. |
-| 7.1 ERA5 multi-level wind | Deferred from credential-free run: CDS account/token required (SRC-39). C+W+T; research-only / never pending exact product rights. Q-P-06 requires 100 m plus lower-level wind where available; retain heights and any fallback shear policy. |
+| 7.1 ERA5 multi-level wind | Deferred from credential-free run: CDS account/token required (SRC-39). C+W+T; research-only / never pending exact product rights. Q-P-06 (D-83) requires 100 m plus lower-level wind where available; retain heights and the D-83 fallback shear policy. |
 | 7.2 MIDAS | Deferred: registration/terms gate (SRC-40); research-only / never pending exact dataset grant; C+W+T. |
 | 7.3 Met Éireann hourly stations | Added: [historical station records](https://www.met.ie/climate/available-data/historical-data), research-only / never pending exact station-resource grant (some CC BY 4.0, some custom); C+W+T, P7, FR-3.AC1/4. Public observations complement weather candidates; they do not establish nationwide reanalysis coverage. |
 | 8.1 Irish public holidays | Added [WRC guide](https://www.workplacerelations.ie/en/what_you_should_know/public-holidays/) as SRC-34 alternative to the 403 Citizens Information route; research-only / never under WRC disclaimer; C+K+R, P1/P7. Verify dated 2023/24 statutory/observance rules before calendar admission. |
@@ -514,17 +514,17 @@ which preserves publisher URLs, rights evidence and verification limitations.
 | 8.3 tzdata | Added through SRC-35, open-commercial / sample-only; C+K, P1. Canonical release for this plan and PR #59 F-TIME is **2026f**, superseding candidate 2024b. SHA-256 `01b4a91cec5167ed48c11e8ab78f2048cead78ce94b0cafcad0ae8c5a3044d3d` verified from the IANA archive on 2026-11-19 in temporary storage; no archive committed. |
 | 9.1 CGMES / 9.2 Frictionless / 9.3 internal schema | Deferred as dataset acquisition: design references/internal implementation, not external payload sources. Consult with INT-01/ADR 0002; no raw-data admission asserted. |
 
-Q-P-03 also changes the loss acquisition contract: seek directional dated standby
+Q-P-03 (D-80) also changes the loss acquisition contract: seek directional dated standby
 MW, linear and quadratic coefficients with physical units and metering endpoint,
 not merely a percentage. Also retain evidenced per-link converter counts and
 cable route lengths in km under SRC-32, including source/effective-date and route
-definitions; collecting these inputs does not adopt a fallback formula or proxy
-default. Preserve missing terms as gaps, not invented zeros.
-Q-P-01 rating proxy and the 132 kV/100 MVA `Z_base=174.24 ohms` conversion
-need original ratings/types/bases plus inferred-method provenance. Q-P-05 and
-Q-P-08 require original cost cadence, unit/technology basis and publication
-vintages before any resampling. These existing questionnaire assumptions remain
-unapproved; this reconciliation introduces no owner decision or new proxy default.
+definitions; these inputs feed the D-80 three-term model or, where coefficients are
+unknown, its labelled per-converter/per-100 km proxy. Preserve missing terms as gaps, not invented zeros.
+Q-P-01 rating proxy (D-78) and the 132 kV/100 MVA `Z_base=174.24 ohms` conversion
+need original ratings/types/bases plus inferred-method provenance. Q-P-05 (D-82) and
+Q-P-08 (D-85) require original cost cadence, unit/technology basis and publication
+vintages before any resampling. These assumptions were approved as D-78–D-85; this plan
+introduces no further owner decision or proxy default.
 
 ## Appendix — excluded credential-gated sources
 

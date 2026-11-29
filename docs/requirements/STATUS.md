@@ -33,6 +33,11 @@ Fable review (`reviews/claude-fable-5-2-2026-11-12.md`) processed in rounds A–
 **Code allowed?** **Yes** (D-72, 2026-11-13). Requirements baselined; ADRs 0001–0006 accepted. Current milestone: **M0** (workspace, CI, licence gate).
 **Repo:** private (to go public per D-58 once preconditions are met), https://github.com/Tobechukwu-Njoku/energy-grid-simulator
 
+**PR #60 refresh (2026-11-29 UTC):** merged current main by merge commit. Plan
+now cites owner decisions D-78–D-85 (Q-P-01…Q-P-08), which are on main, in place
+of the earlier "unapproved / pending PR #87" wording. All cited D-/FR-/NFR-/Q- IDs
+resolve on main. D-56 tags, scope and sample-only/never raw-commit rules unchanged.
+
 **PR #60 adversarial triage and correction (2026-11-19 UTC):** published the
 one-file [triage PR #91](https://github.com/Tobechukwu-Njoku/energy-grid-simulator/pull/91)
 against `f4ecfa2ebf17e364c4cc3071198c00c54def1256`: one VALID-BLOCKING,
