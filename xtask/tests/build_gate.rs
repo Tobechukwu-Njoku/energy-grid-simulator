@@ -335,12 +335,15 @@ fn r5_04_patched_build_dependency_is_built_and_checked() {
 #[test]
 fn adv23r5_02_out_dir_includes_are_built_and_checked() {
     let build = "#![forbid(unsafe_code)]\nfn main() {\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    std::fs::copy(\"../../spikes/native.inc\", format!(\"{out}/native.rs\")).unwrap();\n    println!(\"cargo:rerun-if-changed=../../spikes/native.inc\");\n}\n";
-    let include = "include!(concat!(env!(\"OUT_DIR\"), \"/native.rs\"));\n";
+    let generated_include = "include!(concat!(env!(\"OUT_DIR\"), \"/native.rs\"));\n";
     let fixture = Fixture::new();
     fixture
         .write("spikes/native.inc", MACRO_OPT_OUT)
         .write("crates/engine/build.rs", build)
-        .write("crates/engine/src/lib.rs", &format!("{FORBID}{include}"));
+        .write(
+            "crates/engine/src/lib.rs",
+            &format!("{FORBID}{generated_include}"),
+        );
     assert_unsafe_rejected(&fixture.build());
 
     // In an adapter (unsafe allowed) the generated link request reaches the
@@ -358,7 +361,7 @@ fn adv23r5_02_out_dir_includes_are_built_and_checked() {
         .write("crates/solver-highs/build.rs", build)
         .write(
             "crates/solver-highs/src/lib.rs",
-            &format!("{ADAPTER}{include}"),
+            &format!("{ADAPTER}{generated_include}"),
         );
     assert_runtime_rejected(&fixture.build());
     // Control: a clean generated file.

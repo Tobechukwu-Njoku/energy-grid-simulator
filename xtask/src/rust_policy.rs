@@ -551,7 +551,27 @@ pub fn check_include_paths(ctx: &Ctx) -> Result<Vec<Finding>, String> {
     Ok(findings)
 }
 
+enum FileReference<'a> {
+    Path(&'a str, Option<syn::LitStr>),
+    Shadow(&'a str),
+}
+
 fn include_findings(root: &Path, path: &str, source: &str) -> Vec<Finding> {
+    use syn::visit::Visit as _;
+
+    #[derive(Default)]
+    struct LetBindings(std::collections::HashSet<(usize, usize)>);
+
+    impl<'ast> syn::visit::Visit<'ast> for LetBindings {
+        fn visit_local(&mut self, local: &'ast syn::Local) {
+            if let syn::Pat::Ident(binding) = &local.pat {
+                let start = binding.ident.span().start();
+                self.0.insert((start.line, start.column));
+            }
+            syn::visit::visit_local(self, local);
+        }
+    }
+
     let tokens = match source.parse::<proc_macro2::TokenStream>() {
         Ok(tokens) => tokens,
         Err(error) => {
@@ -562,9 +582,22 @@ fn include_findings(root: &Path, path: &str, source: &str) -> Vec<Finding> {
             )];
         }
     };
+    let mut bindings = LetBindings::default();
+    if let Ok(file) = syn::parse_file(source) {
+        bindings.visit_file(&file);
+    }
     let mut findings = Vec::new();
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new(""));
-    visit_file_references(tokens, false, false, &mut |kind, line, literal| {
+    visit_file_references(tokens, false, &bindings.0, &mut |line, reference| {
+        let (kind, literal) = match reference {
+            FileReference::Path(kind, literal) => (kind, literal),
+            FileReference::Shadow(name) => {
+                findings.push(Finding::at(path, Some(line), format!(
+                    "cannot define or alias a macro named {name}: it can shadow a built-in file-reference macro"
+                )));
+                return;
+            }
+        };
         let allowed = literal.is_some_and(|literal| {
             let value = literal.value();
             let target = Path::new(&value);
@@ -643,8 +676,8 @@ fn is_generated_rust_include(args: &[proc_macro2::TokenTree]) -> bool {
 fn visit_file_references(
     stream: proc_macro2::TokenStream,
     in_attribute: bool,
-    mut in_use: bool,
-    visit: &mut impl FnMut(&str, usize, Option<syn::LitStr>),
+    bindings: &std::collections::HashSet<(usize, usize)>,
+    visit: &mut impl FnMut(usize, FileReference<'_>),
 ) {
     use proc_macro2::{Delimiter, TokenTree};
 
@@ -652,16 +685,22 @@ fn visit_file_references(
     // the string literals to which doc comments are lowered.
     let tokens: Vec<_> = stream.into_iter().collect();
     for (index, token) in tokens.iter().enumerate() {
-        if matches!(token, TokenTree::Punct(p) if p.as_char() == ';') {
-            in_use = false;
-        }
         if let TokenTree::Ident(name) = token {
-            if name == "use" {
-                in_use = true;
-            }
             let spelling = name.to_string();
             let name_text = spelling.strip_prefix("r#").unwrap_or(&spelling);
             let following = tokens.get(index + 1..index + 3);
+            let previous = index.checked_sub(1).and_then(|i| tokens.get(i));
+            let start = name.span().start();
+            let include_macro = matches!(name_text, "include" | "include_str" | "include_bytes");
+            if (include_macro || matches!(name_text, "env" | "concat"))
+                && (matches!(previous, Some(TokenTree::Ident(keyword)) if keyword == "macro" || keyword == "as")
+                    || matches!(index.checked_sub(2).and_then(|i| tokens.get(i..index)),
+                        Some([TokenTree::Ident(keyword), TokenTree::Punct(bang)])
+                            if keyword == "macro_rules" && bang.as_char() == '!'))
+            {
+                visit(start.line, FileReference::Shadow(name_text));
+                continue;
+            }
             let literal = match name_text {
                 "include" | "include_str" | "include_bytes" => match following {
                     Some([TokenTree::Punct(op), TokenTree::Group(group)])
@@ -677,14 +716,8 @@ fn visit_file_references(
                         }
                         syn::parse2(args.into_iter().collect()).ok()
                     }
-                    _ if in_use
-                        || matches!(index.checked_sub(2).and_then(|i| tokens.get(i..index)),
-                            Some([TokenTree::Punct(first), TokenTree::Punct(second)])
-                                if first.as_char() == ':' && second.as_char() == ':') =>
-                    {
-                        None
-                    }
-                    _ => continue,
+                    _ if bindings.contains(&(start.line, start.column)) => continue,
+                    _ => None,
                 },
                 "path" if in_attribute => match following {
                     Some([TokenTree::Punct(op), argument]) if op.as_char() == '=' => {
@@ -694,7 +727,7 @@ fn visit_file_references(
                 },
                 _ => continue,
             };
-            visit(name_text, name.span().start().line, literal);
+            visit(start.line, FileReference::Path(name_text, literal));
         }
         if let TokenTree::Group(group) = token {
             let attribute = group.delimiter() == Delimiter::Bracket
@@ -703,12 +736,7 @@ fn visit_file_references(
                     || matches!(index.checked_sub(2).and_then(|i| tokens.get(i..index)),
                         Some([TokenTree::Punct(hash), TokenTree::Punct(bang)])
                             if hash.as_char() == '#' && bang.as_char() == '!'));
-            visit_file_references(
-                group.stream(),
-                in_attribute || attribute,
-                in_use && group.delimiter() == Delimiter::Brace,
-                visit,
-            );
+            visit_file_references(group.stream(), in_attribute || attribute, bindings, visit);
         }
     }
 }
@@ -935,6 +963,8 @@ mod tests {
             r#"include!(concat!(env!("OUT_DIR"), "//README.md"));"#,
             r#"include!(concat!(env!("OUT_DIR"), "/", "generated.rs"));"#,
             r#"include_str!(concat!(env!("OUT_DIR"), "/generated.rs"));"#,
+            r#"macro_rules! m { ($i:ident) => { $i!("../../README.md") } } m!(include_str);"#,
+            r#"macro_rules! m { (let $i:ident =) => { $i!("../../README.md") } } m!(let include_str =);"#,
         ] {
             assert_eq!(check(source).len(), 1, "{source}");
         }
@@ -945,7 +975,8 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let path = "xtask/tests/build_gate.rs";
         let source = r###"
-            let include = "include!(concat!(env!(\"OUT_DIR\"), \"/native.rs\"));";
+            fn bindings() {
+                let include = "include!(concat!(env!(\"OUT_DIR\"), \"/native.rs\"));";
             let escaped = "\\\"r#include_str!(\"../../README.md\")";
             let raw = r#"include_bytes!("../../README.md")"#;
             let bytes = b"include!(\"../../README.md\")";
@@ -957,6 +988,7 @@ mod tests {
             /// include_bytes!("../../README.md");
             fn documented() {}
             include_str!("../../README.md");
+            }
         "###;
         let findings = include_findings(root, path, source);
         assert_eq!(findings.len(), 1, "{findings:?}");
@@ -977,6 +1009,24 @@ mod tests {
             include!(concat!(env!("OUT_DIR"), "/nested/generated.rs",),);
         "#;
         assert!(include_findings(root, "xtask/src/rust_policy.rs", source).is_empty());
+    }
+
+    #[test]
+    fn rust_file_references_reject_shadowed_builtins() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for definition in [
+            r#"macro_rules! env { ($arg:literal) => { "/tmp" } }"#,
+            r#"macro_rules! concat { ($($arg:tt)*) => { "/tmp/x.rs" } }"#,
+            r#"macro r#env($arg:literal) { "/tmp" }"#,
+            "use crate::macros::{join as concat};",
+            "use crate::macros::load as include_bytes;",
+        ] {
+            let source =
+                format!("{definition}\ninclude!(concat!(env!(\"OUT_DIR\"), \"/native.rs\"));");
+            let findings = include_findings(root, "xtask/src/rust_policy.rs", &source);
+            assert_eq!(findings.len(), 1, "{definition}");
+            assert_eq!(findings[0].line, Some(1), "{definition}");
+        }
     }
 
     fn doc(text: &str) -> DocumentMut {

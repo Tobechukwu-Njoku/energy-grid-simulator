@@ -1,6 +1,8 @@
 //! Classify pull-request changes and check GitHub reviews for the current head.
 
+use std::collections::HashSet;
 use std::ops::RangeInclusive;
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
@@ -118,6 +120,92 @@ fn added_line_ranges(diff: &str) -> impl Iterator<Item = RangeInclusive<usize>> 
     })
 }
 
+fn is_test_only(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Ident>()
+                .is_ok_and(|arg| arg == "test")
+    })
+}
+
+fn external_test_modules(
+    path: &Path,
+    source: &str,
+    files: &HashSet<&Path>,
+    tests: &mut HashSet<std::path::PathBuf>,
+) {
+    fn visit(
+        items: &[syn::Item],
+        directory: &Path,
+        path_base: &Path,
+        test_only: bool,
+        files: &HashSet<&Path>,
+        tests: &mut HashSet<std::path::PathBuf>,
+    ) {
+        for item in items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            let test_only = test_only || is_test_only(&module.attrs);
+            let name = module.ident.to_string();
+            let name = name.strip_prefix("r#").unwrap_or(&name);
+            let explicit = module
+                .attrs
+                .iter()
+                .find(|attr| attr.path().is_ident("path"));
+            let explicit = match explicit {
+                Some(attr) => match &attr.meta {
+                    syn::Meta::NameValue(value) => match &value.value {
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(path),
+                            ..
+                        }) => Some(path_base.join(path.value())),
+                        _ => continue,
+                    },
+                    _ => continue,
+                },
+                None => None,
+            };
+            if let Some((_, items)) = &module.content {
+                let directory = explicit.unwrap_or_else(|| directory.join(name));
+                visit(items, &directory, &directory, test_only, files, tests);
+            } else if test_only {
+                if let Some(path) = explicit {
+                    if files.contains(path.as_path()) {
+                        tests.insert(path);
+                    }
+                    continue;
+                }
+                let flat = directory.join(format!("{name}.rs"));
+                let nested = directory.join(name).join("mod.rs");
+                match (
+                    files.contains(flat.as_path()),
+                    files.contains(nested.as_path()),
+                ) {
+                    (true, false) => {
+                        tests.insert(flat);
+                    }
+                    (false, true) => {
+                        tests.insert(nested);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let Ok(source) = syn::parse_file(source) else {
+        return;
+    };
+    let Some(parent) = path.parent() else { return };
+    let directory = match path.file_name().and_then(|name| name.to_str()) {
+        Some("lib.rs" | "main.rs" | "mod.rs") => parent.to_path_buf(),
+        _ => parent.join(path.file_stem().unwrap_or_default()),
+    };
+    visit(&source.items, &directory, parent, false, files, tests);
+}
+
 fn inline_test_changed(source: &str, diff: &str) -> bool {
     use syn::{spanned::Spanned as _, visit::Visit as _};
 
@@ -130,21 +218,19 @@ fn inline_test_changed(source: &str, diff: &str) -> bool {
 
     impl<'ast> syn::visit::Visit<'ast> for TestRanges {
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            if item.attrs.iter().any(|attr| attr.path().is_ident("test")) {
+            if item.attrs.iter().any(|attr| {
+                attr.path()
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "test")
+            }) {
                 self.record(item.span());
             }
             syn::visit::visit_item_fn(self, item);
         }
 
         fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-            if item.content.is_some()
-                && item.attrs.iter().any(|attr| {
-                    attr.path().is_ident("cfg")
-                        && attr
-                            .parse_args::<syn::Ident>()
-                            .is_ok_and(|arg| arg == "test")
-                })
-            {
+            if item.content.is_some() && is_test_only(&item.attrs) {
                 self.record(item.span());
             }
             syn::visit::visit_item_mod(self, item);
@@ -311,6 +397,35 @@ fn has_test_change(
     Ok(false)
 }
 
+fn has_external_test_change(
+    candidates: &str,
+    listing: &str,
+    mut read: impl FnMut(&str) -> Result<String, String>,
+) -> Result<bool, String> {
+    let candidates: HashSet<_> = paths(candidates)
+        .filter(|path| in_rust_tree(path) && path.ends_with(".rs"))
+        .map(Path::new)
+        .collect();
+    if candidates.is_empty() {
+        return Ok(false);
+    }
+    let files: HashSet<_> = paths(listing)
+        .filter(|path| in_rust_tree(path) && path.ends_with(".rs"))
+        .map(Path::new)
+        .collect();
+    let mut tests = HashSet::new();
+    for path in &files {
+        let source = read(path.to_str().expect("paths came from strings"))?;
+        if source.contains("cfg") && source.contains("test") {
+            external_test_modules(path, &source, &files, &mut tests);
+            if tests.iter().any(|path| candidates.contains(path.as_path())) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Check the current PR's net changes and reviews using policy from main.
 ///
 /// # Errors
@@ -397,7 +512,7 @@ pub fn check(ctx: &Ctx, main: &str, pull: &PullRequest) -> Result<Vec<Finding>, 
                 .map_err(|error| format!("Cargo.toml: {error}"))?;
             root_package = manifest.get("package").is_some_and(Item::is_table_like);
         }
-        if !has_test_change(&test_candidates, root_package, |path| {
+        let test_changed = has_test_change(&test_candidates, root_package, |path| {
             let body = git(&ctx.repo, &["show", &format!("{merged}:{path}")])?;
             let diff = git(
                 &ctx.repo,
@@ -419,10 +534,21 @@ pub fn check(ctx: &Ctx, main: &str, pull: &PullRequest) -> Result<Vec<Finding>, 
                 String::from_utf8_lossy(&body).into_owned(),
                 String::from_utf8_lossy(&diff).into_owned(),
             ))
-        })? {
-            findings.push(Finding::general(
-                "feat/fix PRs must add or modify test code",
-            ));
+        })?;
+        if !test_changed {
+            let files = git(&ctx.repo, &["ls-tree", "-r", "--name-only", "-z", merged])?;
+            if !has_external_test_change(
+                &test_candidates,
+                &String::from_utf8_lossy(&files),
+                |path| {
+                    let body = git(&ctx.repo, &["show", &format!("{merged}:{path}")])?;
+                    Ok(String::from_utf8_lossy(&body).into_owned())
+                },
+            )? {
+                findings.push(Finding::general(
+                    "feat/fix PRs must add or modify test code",
+                ));
+            }
         }
     }
     if tier != Tier::Docs {
@@ -565,7 +691,7 @@ mod tests {
     fn inline_test_changes_must_overlap_test_items() {
         let source = concat!(
             "fn production() {}\n",
-            "#[test]\n",
+            "#[tokio::test]\n",
             "fn grid() {\n",
             "    assert!(true);\n",
             "}\n",
@@ -589,6 +715,46 @@ mod tests {
         assert!(changed("@@ -0,0 +1,12 @@"));
         assert!(!changed("@@ -1 +1 @@\n@@ -10,3 +10,3 @@"));
         assert!(!changed("@@ -4 +3,0 @@"));
+    }
+
+    #[test]
+    fn external_test_modules_count_when_their_files_change() {
+        let sources = [
+            (
+                "xtask/src/lib.rs",
+                r#"
+                #[cfg(test)] mod flat;
+                #[cfg(test)] mod nested;
+                #[cfg(test)] #[path = "custom.rs"] mod renamed;
+                mod production;
+            "#,
+            ),
+            ("xtask/src/flat.rs", ""),
+            ("xtask/src/nested/mod.rs", ""),
+            ("xtask/src/custom.rs", ""),
+            ("xtask/src/renamed.rs", ""),
+            ("xtask/src/production.rs", ""),
+        ];
+        let listing: String = sources
+            .iter()
+            .map(|(path, _)| format!("{path}\0"))
+            .collect();
+        let changed = |candidate| {
+            has_external_test_change(candidate, &listing, |path| {
+                Ok(sources
+                    .iter()
+                    .find(|(name, _)| *name == path)
+                    .unwrap()
+                    .1
+                    .to_owned())
+            })
+            .expect("external test change")
+        };
+        assert!(changed("xtask/src/flat.rs"));
+        assert!(changed("xtask/src/nested/mod.rs"));
+        assert!(changed("xtask/src/custom.rs"));
+        assert!(!changed("xtask/src/renamed.rs"));
+        assert!(!changed("xtask/src/production.rs"));
     }
 
     #[test]
