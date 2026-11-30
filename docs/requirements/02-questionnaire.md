@@ -335,7 +335,7 @@ clarification is tracked in Q-H-7; the D-48 planning floor remains an assumption
 
 ## P. Candidate modelling assumptions and deficit proxies (PR #58)
 
-The following items record open engineering assumptions proposed in `docs/research/m1-deficit-sources.md` to resolve M1 data gaps under D-71. In accordance with AGENTS.md rule 1, these author proxies remain unapproved assumptions until evaluated or decided by the owner.
+The following items record open engineering assumptions proposed in `docs/research/m1-deficit-sources.md` (PR #58) and `docs/research/m1-acquisition-plan.md` (PR #60) to resolve M1 data gaps under D-71. In accordance with AGENTS.md rule 1, these author proxies remain unapproved assumptions until evaluated or decided by the owner.
 
 <a id="q-p-01"></a>
 - [x] **Q-P-01 Post-fault to continuous thermal rating proxy (M1 Deficit 1).**
@@ -393,3 +393,9 @@ The following items record open engineering assumptions proposed in `docs/resear
   ★ (a), retaining original cadence and observed/imputed masks; every as-of value must have a verified publication timestamp no later than the knowledge cut, including auction-day observations.
   **Answered:** recommendation accepted → D-85 (2026-11-19).
 
+<a id="q-p-09"></a>
+- [ ] **Q-P-09 Per-unit impedance base for imported network data (M1 acquisition plan).**
+  The plan converts 132 kV branch impedances with a 100 MVA system base (`Z_base = 174.24 ohms`). No decision covers this.
+  ASSUMPTION: 100 MVA system base with nominal voltage base; each source's original base is recorded as provenance.
+  Options: (a) 100 MVA system base, nominal voltage base · (b) keep each source's native base and convert at model build · (c) other base chosen per ADR.
+  ★ (a), with original bases retained so (b) remains possible.
