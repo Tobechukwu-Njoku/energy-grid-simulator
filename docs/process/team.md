@@ -32,17 +32,20 @@ comment is checked by people, not by the gate. Historical reports are in the
 [archive](../../archive/reviews/).
 
 After approving, re-run the latest `review-tier` job for the PR. Dismissing an
-approval does not re-run `review-tier`, so branch protection blocks the merge
-through its required approval and stale approval dismissal settings.
-If the owner requests changes after the job passed, pause auto-merge, re-run
-`review-tier` and confirm it fails.
+approval or requesting changes does not re-run `review-tier`. If the owner
+dismisses an approval or requests changes after the job passed, pause
+auto-merge, then re-run `review-tier` and confirm it fails before any merge can
+proceed. Once the branch protection below is applied, its required approval and
+stale approval dismissal also block that merge.
 
 If `trusted-gates.yml` changed on main, push an empty commit or close and reopen
 the PR to trigger a fresh run. A manual re-run uses the earlier workflow.
 
 ## Ruleset
 
-Main requires `merge-gates` and `review-tier`. Where supported, use the
+These settings are not applied yet. After this policy merges, configure main to
+require `merge-gates` and `review-tier`, one approving review, and dismissal of
+stale approvals when new commits are pushed. Where supported, also use the
 repository-targeting “Require workflows to pass before merging” ruleset rule to
 pin `.github/workflows/trusted-gates.yml` to `refs/heads/main`. GitHub runs the
 required workflow from that protected ref, binding the check to the trusted
