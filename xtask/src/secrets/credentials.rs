@@ -327,13 +327,10 @@ fn credential_key(raw: &str) -> String {
 }
 
 fn password_key(key: &str) -> bool {
-    // Dotted (`spring.datasource.password`) and hyphenated (`db-password`)
-    // keys name the credential in their last segment. A bare `pass` segment
-    // is too common a word (`encoder.two-pass`, `test.pass`) to count there.
-    match key.rsplit_once(['.', '-']) {
-        Some((_, segment)) => matches!(segment, "password" | "passphrase" | "pwd"),
-        None => simple_password_key(key),
-    }
+    simple_password_key(
+        key.rsplit_once(['.', '-'])
+            .map_or(key, |(_, segment)| segment),
+    )
 }
 
 fn simple_password_key(key: &str) -> bool {
@@ -781,6 +778,17 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
                 grammar_value(value_text, "")
             };
             let value = if query { percent_decode(&value) } else { value };
+            // Qualified pass settings also describe modes and test outcomes.
+            if !query
+                && key
+                    .rsplit_once(['.', '-'])
+                    .is_some_and(|(_, segment)| segment == "pass" || segment.ends_with("_pass"))
+                && ["true", "false", "enabled", "disabled", "ok"]
+                    .iter()
+                    .any(|flag| value.trim().eq_ignore_ascii_case(flag))
+            {
+                continue;
+            }
             // A `;` before the key marks a connection string, whose values
             // may contain parentheses that only look like a call.
             if !query && line_end <= window {
@@ -2141,41 +2149,65 @@ mod tests {
         let key = ["pass", "word"].concat();
         let header = ["Author", "ization"].concat();
         let fill = |unit: String| unit.repeat(200_000_usize.div_ceil(unit.len()));
-        let cases: Vec<(&str, String)> = vec![
+        let connection_rule = "local-connection-password";
+        let authorization_rule = "local-http-authorization";
+        let cases = [
             (
                 "jdbc",
                 fill(format!("jdbc:postgresql://h/db?{key}=<secret>\n")),
+                None,
             ),
-            ("batch", "%A%==x ".repeat(30_000_usize.div_ceil(7))),
-            ("unclosed brace", format!("{key}={{\n").repeat(20_000)),
-            ("unclosed quote", format!("\"{key}=x\n").repeat(20_000)),
+            ("batch", "%A%==x ".repeat(30_000_usize.div_ceil(7)), None),
+            (
+                "unclosed brace",
+                format!("{key}={{\n").repeat(20_000),
+                Some((20_000, connection_rule)),
+            ),
+            (
+                "unclosed quote",
+                format!("\"{key}=x\n").repeat(20_000),
+                Some((20_000, connection_rule)),
+            ),
             (
                 "authorization rising indentation",
                 (0..400)
                     .map(|i| format!("{}{header}: Bearer x\n", " ".repeat(i)))
                     .collect(),
+                Some((399, authorization_rule)),
             ),
             (
                 "authorization unclosed quote",
                 fill(format!("{header}: \"Bearer x\n  ")),
+                Some((7_408, authorization_rule)),
             ),
             (
                 "authorization folds",
                 fill(format!("{header}:\n   Bearer\n    ")),
+                Some((1, authorization_rule)),
             ),
-            ("uri userinfo", fill("a://b:".to_owned()) + "@h"),
-            ("bare authority", fill(" b:".to_owned()) + "@h"),
+            ("uri userinfo", fill("a://b:".to_owned()) + "@h", None),
+            ("bare authority", fill(" b:".to_owned()) + "@h", None),
             (
                 "batch comparisons",
                 fill("if \"%DB_PASS%\"==\"\" (".to_owned()),
+                None,
             ),
             (
                 "batch indentation",
                 " ".repeat(200_000) + &"if %X%==%Y% ".repeat(5_000),
+                None,
             ),
-            ("netrc", fill("machine m login l macdef x\n".to_owned())),
-            ("pgpass", fill("h:5432:d:u:<secret>\n".to_owned())),
-            ("connection", fill(format!("Server=h;{key}=<secret>;"))),
+            (
+                "netrc",
+                fill("machine m login l macdef x\n".to_owned()),
+                None,
+            ),
+            ("pgpass", fill("h:5432:d:u:<secret>\n".to_owned()), None),
+            (
+                "connection",
+                fill(format!("Server=h;{key}=<secret>;")),
+                None,
+            ),
         ];
         // Compile the lazy regexes outside the timed scans.
         scan(&cases[0].1[..80]);
@@ -2184,33 +2216,34 @@ mod tests {
             (0..3)
                 .map(|_| {
                     let started = std::time::Instant::now();
-                    scan(text);
-                    started.elapsed()
+                    let findings = scan(text);
+                    (started.elapsed(), findings)
                 })
-                .min()
+                .min_by_key(|(duration, _)| *duration)
                 .expect("three attempts")
         };
-        for (name, text) in &cases {
-            // Compare the quote case with a quarter-sized input because the
-            // old runtime overlaps with loaded-host runtimes for the fix.
-            let quarter = (*name == "unclosed quote").then(|| elapsed(&text[..text.len() / 4]));
-            let best = elapsed(text);
-            eprintln!("{name}: {best:?} for {} bytes", text.len());
-            let limit = std::time::Duration::from_secs(10);
+        for (name, text, expected) in cases {
+            let quarter_text = match name {
+                "batch indentation" => " ".repeat(50_000) + &"if %X%==%Y% ".repeat(1_250),
+                "uri userinfo" | "bare authority" => {
+                    // Preserve the suffix that activates authority scanning.
+                    let body = text.strip_suffix("@h").expect("authority suffix");
+                    let unit_length = if name == "uri userinfo" { 6 } else { 3 };
+                    body[..body.len() / (4 * unit_length) * unit_length].to_owned() + "@h"
+                }
+                _ => text[..text.len() / 4].to_owned(),
+            };
+            let (quarter, _) = elapsed(&quarter_text);
+            let (best, hits) = elapsed(&text);
+            let ratio = best.as_secs_f64() / quarter.as_secs_f64();
+            eprintln!("{name}: {ratio:.2}x ({best:?} full, {quarter:?} quarter)");
+            let (count, rule) = expected.unwrap_or((0, ""));
+            assert_eq!(hits.len(), count, "{name}: finding count");
+            assert!(hits.iter().all(|hit| hit.2 == rule), "{name}: finding rule");
             assert!(
-                best < limit,
-                "{name}: {best:?} for {} bytes (limit {limit:?})",
-                text.len()
+                ratio < 8.0,
+                "{name}: {ratio:.2}x ({best:?} full, {quarter:?} quarter)"
             );
-            if let Some(quarter) = quarter {
-                assert!(
-                    best < quarter * 10 + std::time::Duration::from_millis(500),
-                    "{name}: {best:?} at full size and {quarter:?} at quarter size"
-                );
-            }
-        }
-        for (_, text) in &cases[..2] {
-            assert!(scan(text).is_empty());
         }
     }
 
@@ -2346,7 +2379,15 @@ mod tests {
             check(line, None);
         }
         let value = ["S3cret", "Value"].concat();
-        for key in ["db_pass", "app.pwd", "tls.passphrase", "db-password"] {
+        for key in [
+            "db_pass",
+            "app.pwd",
+            "tls.passphrase",
+            "db-password",
+            &["app.db_", "password"].concat(),
+            &["spring.datasource.admin_", "password"].concat(),
+            "db.pass",
+        ] {
             check(&format!("{key}={value}"), Some("local-connection-password"));
         }
     }
