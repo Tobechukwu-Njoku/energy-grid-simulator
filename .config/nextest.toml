@@ -1,0 +1,7 @@
+[test-groups]
+credential-timing = { max-threads = "num-cpus" }
+
+[[profile.default.overrides]]
+filter = 'test(=secrets::credentials::tests::c5_92_03_long_inputs_scan_in_linear_time)'
+test-group = "credential-timing"
+threads-required = "num-cpus"
