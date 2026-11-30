@@ -68,6 +68,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egs_optimisation::{DeviceRequirement, LicenceRequirement};
 
     #[test]
     fn every_backend_is_listed_and_none_claims_availability_yet() {
@@ -76,5 +77,51 @@ mod tests {
             assert!(report.contains(&format!("{id}\n")), "{id} missing");
         }
         assert!(!report.contains("  available\n"));
+    }
+
+    #[test]
+    fn stub_descriptions_declare_features_and_runtime_requirements() {
+        use DeviceRequirement::{Cpu, NvidiaGpu};
+        use LicenceRequirement::{Commercial, None as NoLicence};
+
+        let expected = [
+            (
+                "highs",
+                Cpu,
+                NoLicence,
+                &[
+                    Feature::Lp,
+                    Feature::Milp,
+                    Feature::LpDuals,
+                    Feature::IncrementalRows,
+                    Feature::BasisSaveRestore,
+                    Feature::Interrupt,
+                ][..],
+            ),
+            ("gurobi", Cpu, Commercial, Feature::ALL.as_slice()),
+            ("xpress", Cpu, Commercial, Feature::ALL.as_slice()),
+            ("cuopt", NvidiaGpu, NoLicence, &[Feature::Lp][..]),
+        ];
+        for (backend, (id, device, licence, features)) in backends().into_iter().zip(expected) {
+            let description = backend.describe();
+            assert_eq!(description.id, id);
+            assert_eq!(description.device, device, "{id}");
+            assert_eq!(description.licence, licence, "{id}");
+            assert_eq!(description.native_version, None, "{id}");
+            assert!(
+                matches!(
+                    description.availability,
+                    Availability::Unavailable { reason } if !reason.trim().is_empty()
+                ),
+                "{id}"
+            );
+            for feature in Feature::ALL {
+                assert_eq!(
+                    description.capabilities.supports(feature),
+                    features.contains(&feature),
+                    "{id}: {feature:?}"
+                );
+            }
+        }
     }
 }

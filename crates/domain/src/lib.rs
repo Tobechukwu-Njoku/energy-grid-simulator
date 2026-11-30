@@ -165,9 +165,38 @@ mod tests {
     }
 
     #[test]
+    fn entity_id_uuid_constructor_preserves_non_nil_values() {
+        assert_eq!(
+            EntityId::from_uuid(uuid::Uuid::nil()),
+            Err(ParseIdError::Nil)
+        );
+        for value in [uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(u128::MAX)] {
+            let id = EntityId::from_uuid(value).expect("non-nil UUID");
+            assert_eq!(id.as_uuid(), &value);
+        }
+    }
+
+    #[test]
+    fn entity_id_errors_distinguish_empty_input_from_nil() {
+        let malformed = "".parse::<EntityId>().expect_err("empty identifier");
+        assert_eq!(malformed, ParseIdError::Malformed);
+        assert_eq!(malformed.to_string(), "entity id is not a UUID");
+        assert_eq!(
+            ParseIdError::Nil.to_string(),
+            "entity id must not be the nil UUID"
+        );
+    }
+
+    #[test]
     fn market_currency_is_native() {
-        assert_eq!(MarketArea::GreatBritain.currency(), Currency::Gbp);
-        assert_eq!(MarketArea::Isem.currency().code(), "EUR");
+        for (area, currency, code) in [
+            (MarketArea::GreatBritain, Currency::Gbp, "GBP"),
+            (MarketArea::Isem, Currency::Eur, "EUR"),
+        ] {
+            assert_eq!(area.currency(), currency);
+            assert_eq!(currency.code(), code);
+            assert_eq!(currency.to_string(), code);
+        }
     }
 
     #[test]
@@ -178,6 +207,12 @@ mod tests {
         );
         assert_eq!(LicenceTag::parse_manifest("Open-Commercial"), None);
         assert_eq!(LicenceTag::parse_manifest("unknown"), None);
+        assert_eq!(LicenceTag::parse_manifest(""), None);
+        assert_eq!(LicenceTag::parse_manifest("research-only "), None);
+        assert_eq!(
+            LicenceTag::parse_manifest("research-only"),
+            Some(LicenceTag::ResearchOnly)
+        );
         assert_eq!(
             LicenceTag::OpenCommercial.combine(LicenceTag::ResearchOnly),
             LicenceTag::ResearchOnly
@@ -185,6 +220,14 @@ mod tests {
         assert_eq!(
             LicenceTag::OpenCommercial.combine(LicenceTag::OpenCommercial),
             LicenceTag::OpenCommercial
+        );
+        assert_eq!(
+            LicenceTag::ResearchOnly.combine(LicenceTag::OpenCommercial),
+            LicenceTag::ResearchOnly
+        );
+        assert_eq!(
+            LicenceTag::ResearchOnly.combine(LicenceTag::ResearchOnly),
+            LicenceTag::ResearchOnly
         );
     }
 }

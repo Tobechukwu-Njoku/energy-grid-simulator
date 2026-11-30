@@ -147,6 +147,48 @@ mod tests {
     ];
 
     #[test]
+    fn termination_classifies_completeness_and_required_incumbents() {
+        use SolveStatus::*;
+
+        for (status, complete, required) in [
+            (Optimal, true, true),
+            (FeasibleTimeLimit, false, true),
+            (Infeasible, true, false),
+            (Unbounded, true, false),
+            (InfeasibleOrUnbounded, true, false),
+            (Interrupted, false, false),
+            (NoIncumbent, false, false),
+            (InvalidModel, false, false),
+            (BackendError, false, false),
+        ] {
+            assert_eq!(status.is_complete(), complete, "{status:?}");
+            assert_eq!(status.requires_incumbent(), required, "{status:?}");
+            let result = SolveOutcome::new(status, IncumbentState::None);
+            if required {
+                assert_eq!(result, Err(OutcomeError::MissingIncumbent(status)));
+            } else {
+                let outcome = result.expect("status permits an absent incumbent");
+                assert_eq!(outcome.status(), status);
+                assert_eq!(outcome.incumbent(), IncumbentState::None);
+            }
+        }
+    }
+
+    #[test]
+    fn time_limited_outcome_preserves_validation_state() {
+        for (state, usable) in [
+            (IncumbentState::Unvalidated, false),
+            (IncumbentState::Rejected, false),
+            (IncumbentState::Validated, true),
+        ] {
+            let outcome = SolveOutcome::new(SolveStatus::FeasibleTimeLimit, state)
+                .expect("time-limited outcome carries an incumbent");
+            assert_eq!(outcome.incumbent(), state);
+            assert_eq!(outcome.usable_incumbent(), usable);
+        }
+    }
+
+    #[test]
     fn incumbent_capable_statuses() {
         let with: Vec<_> = ALL.into_iter().filter(|s| s.may_have_incumbent()).collect();
         assert_eq!(

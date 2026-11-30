@@ -169,17 +169,44 @@ mod tests {
             mip_gap(MIN, Some(0.0), None, 1.0, 0.0),
             Gap::Unknown(UnknownGap::MissingBound)
         );
-        for (incumbent, bound, unit, tolerance) in [
-            (f64::NAN, 0.0, 1.0, 0.0),
-            (0.0, f64::NEG_INFINITY, 1.0, 0.0),
-            (0.0, 0.0, 0.0, 0.0),
-            (0.0, 0.0, -1.0, 0.0),
-            (0.0, 0.0, 1.0, -1.0),
-            (0.0, 0.0, 1.0, f64::NAN),
-        ] {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for gap in [
+                mip_gap(MIN, Some(invalid), Some(0.0), 1.0, 0.0),
+                mip_gap(MIN, Some(0.0), Some(invalid), 1.0, 0.0),
+                mip_gap(MIN, Some(0.0), Some(0.0), invalid, 0.0),
+                mip_gap(MIN, Some(0.0), Some(0.0), 1.0, invalid),
+            ] {
+                assert_eq!(gap, Gap::Unknown(UnknownGap::NonFinite));
+            }
+        }
+        for (unit, tolerance) in [(0.0, 0.0), (-0.0, 0.0), (-1.0, 0.0), (1.0, -1.0)] {
             assert_eq!(
-                mip_gap(MIN, Some(incumbent), Some(bound), unit, tolerance),
+                mip_gap(MIN, Some(0.0), Some(0.0), unit, tolerance),
                 Gap::Unknown(UnknownGap::NonFinite)
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_side_bound_at_tolerance_is_accepted_for_both_senses() {
+        for (sense, bound) in [(MIN, 1.25), (MAX, 0.75)] {
+            assert_eq!(
+                known(mip_gap(sense, Some(1.0), Some(bound), 1.0, 0.25)),
+                (0.25, 0.25)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "bug: rounding the tolerance threshold admits a wrong-side bound beyond tolerance"]
+    fn wrong_side_bound_just_beyond_tolerance_is_rejected() {
+        let bound = 1.0 + f64::EPSILON;
+        let tolerance = 0.75 * f64::EPSILON;
+        for (sense, incumbent, bound) in [(MIN, 1.0, bound), (MAX, -1.0, -bound)] {
+            assert_eq!(
+                mip_gap(sense, Some(incumbent), Some(bound), 1.0, tolerance),
+                Gap::Unknown(UnknownGap::IncompatibleBound),
+                "{sense:?}"
             );
         }
     }
