@@ -10,6 +10,8 @@ use toml_edit::Item;
 use crate::util::{Ctx, Finding, git, is_sha};
 use crate::workflows::{Policy, spoofed_gate_names};
 
+type MetaArgs = syn::punctuated::Punctuated<syn::Meta, syn::Token![,]>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Tier {
     Docs,
@@ -109,11 +111,21 @@ fn is_integration_test(path: &str, root_package: bool) -> bool {
 }
 
 fn is_test_only(attrs: &[syn::Attribute]) -> bool {
+    fn requires_test(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::List(list) if list.path.is_ident("all") => list
+                .parse_args_with(MetaArgs::parse_terminated)
+                .is_ok_and(|args| args.iter().any(requires_test)),
+            _ => false,
+        }
+    }
+
     attrs.iter().any(|attr| {
         attr.path().is_ident("cfg")
             && attr
-                .parse_args::<syn::Ident>()
-                .is_ok_and(|arg| arg == "test")
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|meta| requires_test(&meta))
     })
 }
 
@@ -191,7 +203,14 @@ fn external_test_modules(
         Some("lib.rs" | "main.rs" | "mod.rs") => parent.to_path_buf(),
         _ => parent.join(path.file_stem().unwrap_or_default()),
     };
-    visit(&source.items, &directory, parent, false, files, tests);
+    visit(
+        &source.items,
+        &directory,
+        parent,
+        is_test_only(&source.attrs),
+        files,
+        tests,
+    );
 }
 
 /// Render code tokens without the doc attributes produced from doc comments.
@@ -248,8 +267,33 @@ fn rust_source_changed(before: &str, after: &str) -> bool {
 }
 
 fn rust_test_items(source_text: &str, integration: bool) -> Option<Vec<String>> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
     use quote::ToTokens as _;
     use syn::visit::Visit as _;
+
+    fn is_test_attribute(meta: &syn::Meta) -> bool {
+        meta.path().segments.last().is_some_and(|segment| {
+            segment.ident == "test" || segment.ident == "rstest" || segment.ident == "test_case"
+        })
+    }
+
+    fn contains_test_marker(tokens: TokenStream) -> bool {
+        let mut after_hash = false;
+        for token in tokens {
+            if let TokenTree::Group(group) = &token {
+                let inner = group.stream();
+                if (after_hash
+                    && group.delimiter() == Delimiter::Bracket
+                    && matches!(syn::parse2::<syn::Ident>(inner.clone()), Ok(ident) if ident == "test"))
+                    || contains_test_marker(inner)
+                {
+                    return true;
+                }
+            }
+            after_hash = matches!(token, TokenTree::Punct(punct) if punct.as_char() == '#');
+        }
+        false
+    }
 
     struct TestItems {
         tokens: Vec<String>,
@@ -259,20 +303,31 @@ fn rust_test_items(source_text: &str, integration: bool) -> Option<Vec<String>> 
 
     impl<'ast> syn::visit::Visit<'ast> for TestItems {
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            // Any attribute ending in `test` (`#[test]`, `#[tokio::test]`)
-            // marks a test; in an integration test file, so does any
-            // function inside a `#[cfg(test)]` module.
             let marked = item.attrs.iter().any(|attr| {
-                attr.path()
-                    .segments
-                    .last()
-                    .is_some_and(|segment| segment.ident == "test")
+                is_test_attribute(&attr.meta)
+                    || (attr.path().is_ident("cfg_attr")
+                        && attr
+                            .parse_args_with(MetaArgs::parse_terminated)
+                            .is_ok_and(|args| {
+                                matches!(args.first(), Some(syn::Meta::Path(path)) if path.is_ident("test"))
+                                    && args.iter().skip(1).any(is_test_attribute)
+                            }))
             });
             if marked || (self.integration && self.in_test_module) {
                 self.tokens
                     .push(code_tokens(item.to_token_stream()).to_string());
             } else {
                 syn::visit::visit_item_fn(self, item);
+            }
+        }
+
+        fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+            if self.integration
+                && item.ident.is_none()
+                && contains_test_marker(item.mac.tokens.clone())
+            {
+                self.tokens
+                    .push(code_tokens(item.to_token_stream()).to_string());
             }
         }
 
@@ -290,10 +345,14 @@ fn rust_test_items(source_text: &str, integration: bool) -> Option<Vec<String>> 
     }
 
     let source = syn::parse_file(source_text).ok()?;
+    let in_test_module = is_test_only(&source.attrs);
+    if !integration && in_test_module {
+        return Some(vec![code_tokens(source.to_token_stream()).to_string()]);
+    }
     let mut tests = TestItems {
         tokens: Vec::new(),
         integration,
-        in_test_module: false,
+        in_test_module,
     };
     tests.visit_file(&source);
     Some(tests.tokens)
@@ -719,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn every_policy_pattern_has_a_matching_codeowners_rule() {
+    fn every_policy_pattern_sample_is_owned_by_policy_owner() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let text = std::fs::read_to_string(root.join(".github/CODEOWNERS")).expect("CODEOWNERS");
         let policy = std::fs::read_to_string(root.join("xtask/policy/repository.toml"))
@@ -734,13 +793,22 @@ mod tests {
         let (rules, invalid) = crate::repository::parse_codeowners(&text);
         assert!(invalid.is_empty(), "{invalid:?}");
         for &pattern in POLICY_PATTERNS {
-            let rule = rules.iter().rev().find(|rule| rule.pattern == pattern);
+            let sample = match pattern.strip_prefix('/') {
+                Some(directory) if directory.ends_with('/') => format!("{directory}sample.rs"),
+                Some(file) => file.to_owned(),
+                None if pattern.ends_with('/') => format!("nested/{pattern}sample.rs"),
+                None => format!("nested/{pattern}"),
+            };
+            let rule = rules
+                .iter()
+                .rev()
+                .find(|rule| crate::repository::codeowners_match(&rule.pattern, &sample));
             assert!(
                 rule.is_some_and(|rule| rule
                     .owners
                     .iter()
                     .any(|candidate| candidate.eq_ignore_ascii_case(&owner))),
-                "CODEOWNERS needs `{pattern} {owner}`"
+                "the last CODEOWNERS rule matching `{sample}` (`{pattern}`) must name {owner}"
             );
         }
     }
@@ -841,6 +909,54 @@ mod tests {
             "#[tokio::test] async fn flows() { assert!(true); }",
             "#[tokio::test] async fn flows() { assert!(false); }"
         ));
+    }
+
+    #[test]
+    fn integration_tests_recognize_macro_invocations_and_test_attributes() {
+        let changed = |before: &str, after: &str| rust_test_changed(before, after, true);
+        let invocation = "suite! { case { # [test] fn grid() {} } }";
+        assert!(changed("", invocation));
+        assert!(changed(
+            invocation,
+            "suite! { case { #[test] fn grid() { run(); } } }"
+        ));
+        assert!(!changed(
+            invocation,
+            "suite! { case { #[test] fn grid() { /* note */ } } }"
+        ));
+        assert!(!changed("", "suite! { \"#[test]\" }"));
+        assert!(!changed(
+            "",
+            "macro_rules! suite { () => { #[test] fn grid() {} } }"
+        ));
+        for attribute in ["rstest", "test_case(1)", "cfg_attr(test, test)"] {
+            assert!(changed("", &format!("#[{attribute}] fn grid() {{}}")));
+        }
+        assert!(!changed(
+            "",
+            "#[cfg_attr(feature = \"extra\", test)] fn grid() {}"
+        ));
+    }
+
+    #[test]
+    fn test_module_cfg_requires_test_and_applies_to_files() {
+        for integration in [false, true] {
+            assert!(rust_test_changed(
+                "",
+                "#[cfg(all(unix, all(test, debug_assertions)))] mod grid { fn case() {} }",
+                integration,
+            ));
+            assert!(rust_test_changed(
+                "#![cfg(test)] fn case() {}",
+                "#![cfg(test)] fn case() { run(); }",
+                integration,
+            ));
+            assert!(!rust_test_changed(
+                "",
+                "#[cfg(all(unix, any(test, debug_assertions)))] mod grid { fn case() {} }",
+                integration,
+            ));
+        }
     }
 
     #[test]
