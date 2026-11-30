@@ -32,6 +32,8 @@ Fable review (`reviews/claude-fable-5-2-2026-11-12.md`) processed in rounds A–
 **Code allowed?** **Yes** (D-72, 2026-11-13). Requirements baselined; ADRs 0001–0006 accepted. Current milestone: **M0** (workspace, CI, licence gate).
 **Repo:** private (to go public per D-58 once preconditions are met), https://github.com/Tobechukwu-Njoku/energy-grid-simulator
 
+<a id="pr-60-refresh"></a>
+
 **PR #60 refresh (2026-11-29 UTC):** merged current main by merge commit. Plan
 now cites owner decisions D-78–D-85 (Q-P-01…Q-P-08), which are on main, in place
 of the earlier "unapproved / pending PR #87" wording. All cited IDs resolve on main except Q-P-09, added by this PR as an open `ASSUMPTION` question for the 132 kV/100 MVA Z_base conversion. D-56 tags, scope and sample-only/never raw-commit rules unchanged.
@@ -47,8 +49,9 @@ and 2024 fleet/network admission gates. Verified the existing SEMOpx archive's
 hash and 2024 auction rows without a new acquisition; retained its source and
 the Pink Sheet's existing series-rights gate. Added evidenced converter-count
 and cable-route-length acquisition fields from the verification follow-up,
-without adopting pending loss defaults. the Q-P-01–Q-P-08 owner decisions in PR #87 are not yet on main;
-their approval-status rewrites and citations remain deferred. No builds or
+without adopting loss defaults that were pending at the time. The Q-P-01–Q-P-08
+owner decisions in PR #87 had yet to reach main at triage, so approval-status
+updates and citations were deferred until the [PR #60 refresh](#pr-60-refresh). No builds or
 tests run, no raw payloads committed and no M1 acceptance claimed. Fresh
 exact-head review is required after these changes.
 

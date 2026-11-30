@@ -35,8 +35,9 @@ payload endpoint was called to make such a claim.
 
 The governing sources are [D-30 (per-dataset rights/share-alike ban), D-56
 (research classification), D-57 (free historical prices), D-60/D-71 (all-GB
-132 kV and missing-parameter acquisition), D-62 (bulk acquisition roles), D-65
-(target-only heavy work), D-70 (reconstruction/as-of) and D-72 (baseline)](../requirements/03-decisions-log.md),
+132 kV and missing-parameter acquisition), D-65 (target-only heavy work),
+D-70 (reconstruction/as-of), D-72 (baseline) and D-91 (current bulk acquisition
+roles)](../requirements/03-decisions-log.md),
 [FR-1–5, FR-19, FR-21 and NFR-1/2](../requirements/04-requirements.md), and
 accepted [ADR 0002](../architecture/adr/0002-network-and-scenario-data-model.md)
 and [ADR 0004](../architecture/adr/0004-storage-topology.md). Requirements links
@@ -49,8 +50,9 @@ D-65 target, or a declared private filesystem/object store under ADR 0004,
 never the coding container. Record storage host/system identity, absolute private
 root or object-store namespace, immutable relative key and access scope in C.
 No concrete target host/path is provisioned by this plan; P0 blocks bulk fetching
-until one is declared. D-62 acquisition runs may write only to their authorised
-raw staging namespace there; verification precedes admission/promotion.
+until one is declared. Under D-91, GPT 6.2 Sol gathers data and Gemini has been
+removed from the project. Acquisition runs may write only to their authorised
+raw staging namespace there. Verification precedes admission/promotion.
 
 For `open-commercial`, raw files may be committed **only as registered samples
 under `spikes/data/samples/*`**, with the provenance record and sample-source
@@ -530,7 +532,10 @@ standard conversion, not an owner-approved choice; acquisition must record each 
 original voltage/MVA base as provenance.
 Q-P-05 (D-82) and Q-P-08 (D-85: "two-sided interpolation in reconstruction only;
 release-time step-holding for as-of runs") require original cost cadence,
-unit/technology basis and publication vintages before any resampling. Only the Q-P items
+unit/technology basis and publication vintages before any resampling. Every
+as-of value must come from an observation with a verified publication timestamp
+at or before the knowledge cut. Preserve original cadence and observed/imputed
+masks. Only the Q-P items
 cited with a D-ID here are approved; this plan introduces no further owner decision or
 proxy default.
 
