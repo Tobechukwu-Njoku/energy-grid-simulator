@@ -43,18 +43,13 @@ fn solvers_report() -> String {
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match arguments
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["solvers"] => {
+    let mut arguments = std::env::args_os().skip(1);
+    match (arguments.next().as_deref(), arguments.next()) {
+        (Some(command), None) if command == "solvers" => {
             print!("{}", solvers_report());
             ExitCode::SUCCESS
         }
-        ["--version"] => {
+        (Some(command), None) if command == "--version" => {
             println!("egs {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }

@@ -19,7 +19,6 @@ fn invalid_arguments_print_usage_and_exit_with_code_two() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "bug: non-UTF-8 arguments panic instead of returning the usage error"]
 fn non_utf8_argument_prints_usage_and_exits_with_code_two() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
