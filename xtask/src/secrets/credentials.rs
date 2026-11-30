@@ -15,7 +15,10 @@ fn literal(value: &str) -> bool {
         .expect("placeholder regex")
     });
     let value = value.trim();
-    let lower = value.to_ascii_lowercase();
+    // Every placeholder is confined to a single line.
+    if memchr::memchr2(b'\r', b'\n', value.as_bytes()).is_some() {
+        return true;
+    }
     !value.is_empty()
         && !TEMPLATE.is_match(value)
         && ![
@@ -32,7 +35,8 @@ fn literal(value: &str) -> bool {
             "*****",
             "...",
         ]
-        .contains(&lower.as_str())
+        .iter()
+        .any(|placeholder| value.eq_ignore_ascii_case(placeholder))
 }
 
 fn yaml_credentials(node: &Yaml, user: bool) -> bool {
@@ -232,6 +236,20 @@ fn credential_text<'a>(
     }
 }
 
+/// Longest multi-line (quoted or braced) value examined after a key. Real
+/// credentials are far shorter; the cap keeps an unclosed quote or brace from
+/// scanning to the end of the text once per key.
+const VALUE_WINDOW: usize = 1024;
+
+/// `start + window` rounded up to a char boundary and clamped to `text`.
+fn window_end(text: &str, start: usize, window: usize) -> usize {
+    let mut end = start.saturating_add(window).min(text.len());
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    end
+}
+
 fn grammar_value(text: &str, delimiters: &str) -> (String, usize) {
     let mut chars = text.char_indices();
     let Some((_, first)) = chars.next() else {
@@ -243,6 +261,11 @@ fn grammar_value(text: &str, delimiters: &str) -> (String, usize) {
         _ => None,
     };
     if let Some(quote) = end_quote {
+        // An unclosed value takes the whole (bounded) text; check with a
+        // fast byte search before building the value char by char.
+        if memchr::memchr(quote as u8, &text.as_bytes()[first.len_utf8()..]).is_none() {
+            return (text.to_owned(), text.len());
+        }
         let mut value = String::new();
         let mut chars = chars.peekable();
         while let Some((offset, character)) = chars.next() {
@@ -305,12 +328,12 @@ fn credential_key(raw: &str) -> String {
 
 fn password_key(key: &str) -> bool {
     // Dotted (`spring.datasource.password`) and hyphenated (`db-password`)
-    // keys name the credential in their last segment.
-    simple_password_key(key)
-        || key
-            .rsplit(['.', '-'])
-            .next()
-            .is_some_and(simple_password_key)
+    // keys name the credential in their last segment. A bare `pass` segment
+    // is too common a word (`encoder.two-pass`, `test.pass`) to count there.
+    match key.rsplit_once(['.', '-']) {
+        Some((_, segment)) => matches!(segment, "password" | "passphrase" | "pwd"),
+        None => simple_password_key(key),
+    }
 }
 
 fn simple_password_key(key: &str) -> bool {
@@ -343,7 +366,10 @@ fn malformed_password_key(key: &str) -> bool {
 }
 
 /// Whether a line prefix ends with a batch `if [/i] [not] ["]` directly
-/// before a comparison operand. Only a bounded tail is examined.
+/// before a comparison operand. Callers pass the prefix from the line's
+/// first non-blank byte, so a cut window never starts inside the indentation
+/// and the sentinel cannot hide a real line start. Only a bounded tail is
+/// examined.
 fn batch_if(prefix: &str) -> bool {
     static BATCH_IF: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?:^[ \t]*|[(&|][ \t]*|\)[ \t]*else[ \t]+|\bdo[ \t]+|\bexist[ \t]+\S+[ \t]+)@?if(?:\s+/i)?(?:\s+not)?\s+["']?$"#)
@@ -359,6 +385,64 @@ fn batch_if(prefix: &str) -> bool {
     }
     // A sentinel stops `^` from matching at the cut.
     BATCH_IF.is_match(&format!("x{}", &prefix[start..]))
+}
+
+/// A whole batch expansion operand: `%NAME%`, or `!NAME!` under delayed
+/// expansion. Returns the variable name.
+fn batch_variable_name(operand: &str) -> Option<&str> {
+    let inner = operand
+        .strip_prefix('%')
+        .and_then(|rest| rest.strip_suffix('%'))
+        .or_else(|| {
+            operand
+                .strip_prefix('!')
+                .and_then(|rest| rest.strip_suffix('!'))
+        })?;
+    (!inner.is_empty() && !inner.contains(['%', '!', ' ', '\t'])).then_some(inner)
+}
+
+/// Batch `if` comparisons (`==`, `EQU`, `NEQ`) of a password variable with a
+/// literal, in either operand order.
+fn batch_comparisons(
+    text: &str,
+    lines: &[(usize, usize)],
+    indents: &[usize],
+    found: &mut Vec<Match>,
+) {
+    static COMPARISON: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?-u:\b)if(?:[ \t]+/i)?(?:[ \t]+not)?[ \t]+(?P<left>"[^"\r\n]*"|[^\s"=]+)(?:[ \t]*==[ \t]*|[ \t]+(?:equ|neq)[ \t]+)(?P<right>"[^"\r\n]*"|[^\s"()&|]+)"#)
+            .expect("batch comparison regex")
+    });
+    let unquote = |operand: &str| {
+        operand
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or(operand)
+            .to_owned()
+    };
+    for capture in COMPARISON.captures_iter(text) {
+        let (left, right) = (
+            capture.name("left").expect("left operand"),
+            capture.name("right").expect("right operand"),
+        );
+        let operand_start = left.start() + usize::from(left.as_str().starts_with('"'));
+        let content_start = indents[line_index(lines, left.start())];
+        if !batch_if(&text[content_start..operand_start]) {
+            continue;
+        }
+        let (left_value, right_value) = (unquote(left.as_str()), unquote(right.as_str()));
+        if [(&left_value, &right_value), (&right_value, &left_value)]
+            .into_iter()
+            .any(|(variable, other)| {
+                batch_variable_name(variable)
+                    .is_some_and(|name| password_key(&credential_key(name)))
+                    && batch_variable_name(other).is_none()
+                    && literal(other)
+            })
+        {
+            found.push((left.start(), right.end(), "local-connection-password"));
+        }
+    }
 }
 
 /// `(start, end)` of every line, excluding its terminator (CR, LF or CRLF).
@@ -395,23 +479,49 @@ fn line_index(lines: &[(usize, usize)], position: usize) -> usize {
         .saturating_sub(1)
 }
 
+/// Words that mark an unquoted Authorization value as prose.
+const PROSE_STOP_WORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "be", "but", "by", "can", "for", "from", "has", "have", "in",
+    "is", "it", "may", "must", "of", "on", "or", "should", "that", "the", "then", "this", "to",
+    "was", "were", "when", "which", "will", "with",
+];
+
+/// Lowercase words that name a scheme's parts rather than a token.
+const PROSE_NOUNS: &[&str] = &[
+    "auth",
+    "authentication",
+    "credential",
+    "credentials",
+    "header",
+    "headers",
+    "scheme",
+    "token",
+    "tokens",
+    "value",
+];
+
+/// Longest Authorization value examined, folds included.
+const AUTH_WINDOW: usize = 8 * 1024;
+
 pub(super) fn scan(text: &str) -> Vec<Match> {
     static AUTH: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)\bauthorization(?:["']|`+)?[ \t]*:[ \t]*(?:(?:[|>][+-]?[0-9]?[ \t]*)?(?:\r\n?|\n)[ \t]+)?(?P<quote>["']?)(?P<scheme>basic|bearer)(?:[ \t]+(?:(?:\r\n?|\n)[ \t]+)?|(?:\r\n?|\n)[ \t]+)"#)
+        Regex::new(r#"(?i)(?-u:\b)authorization(?:["']|`+)?[ \t]*:[ \t]*(?:(?:(?:![^\s]*[ \t]+)?[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+#[^\r\n]*)?[ \t]*)?(?:\r\n?|\n)[ \t]+)?(?P<quote>["']?)(?P<scheme>basic|bearer)(?:[ \t]+(?:(?:\r\n?|\n)[ \t]+)?|(?:\r\n?|\n)[ \t]+)"#)
             .expect("header regex")
     });
     static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)((?:\b[a-z_]|%)[a-z0-9_.%\-]*)["']?[ \t]*=[ \t]*"#)
+        Regex::new(r#"(?i)((?:(?-u:\b)[a-z_]|%)[a-z0-9_.%\-]*)["']?[ \t]*=[ \t]*"#)
             .expect("assignment regex")
     });
-    // A value that reads the secret from the environment, or (in code) is
-    // computed by a call, is not itself a credential.
+    // A value that reads the secret from the environment or a prompt, or
+    // (in code) is computed by a call without string literals, is not itself
+    // a credential. Lookups with a default value are not exempt: the default
+    // can be the secret.
     static ENVIRONMENT_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\A(?:(?:os\.environ|process\.env|ENV)\[["'][A-Za-z_][A-Za-z_0-9]*["']\]|process\.env\.[A-Za-z_][A-Za-z_0-9]*)\z"#)
+        Regex::new(r#"\A(?:(?:os\.environ|process\.env|ENV)\[(?:"[A-Za-z_][A-Za-z_0-9]*"|'[A-Za-z_][A-Za-z_0-9]*')\]|process\.env\.[A-Za-z_][A-Za-z_0-9]*|(?:os\.environ\.get|os\.getenv|ENV\.fetch|System\.getenv|std::env::var|env::var)\((?:"[A-Za-z_][A-Za-z_0-9]*"|'[A-Za-z_][A-Za-z_0-9]*')\)[?!]?|(?:getpass\.)?getpass\((?:"[^"\r\n]*"|'[^'\r\n]*')?\))\z"#)
             .expect("environment regex")
     });
     static CALL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\A[A-Za-z_][A-Za-z0-9_.:]*\(.*\)[?!]?\z"#).expect("call regex")
+        Regex::new(r#"\A[A-Za-z_][A-Za-z0-9_.:]*\([^"'`]*\)[?!]?\z"#).expect("call regex")
     });
     static URI: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?:[A-Za-z][A-Za-z0-9+.-]*|<scheme>)://[^\s:@/?#"'\\]*:"#)
@@ -423,6 +533,16 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
     let mut found = Vec::new();
     let spans = code_spans(text);
     let lines = line_bounds(text);
+    // Where each line's content starts, after its leading blanks.
+    let indents: Vec<usize> = lines
+        .iter()
+        .map(|&(start, end)| {
+            start + text[start..end].len() - text[start..end].trim_start_matches([' ', '\t']).len()
+        })
+        .collect();
+    if text.contains(['%', '!']) {
+        batch_comparisons(text, &lines, &indents, &mut found);
+    }
     if (text.contains("client-key-data") || text.contains("user"))
         && let Ok(documents) = YamlLoader::load_from_str(text)
         && documents
@@ -460,9 +580,10 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
         let quote = &capture["quote"];
         // Only deeper indentation continues this header, including folds
         // consumed by AUTH before the value. Bound allocation to this value.
-        let line_start = lines[line_index(&lines, matched.start())].0;
+        let header_line = line_index(&lines, matched.start());
+        let line_start = lines[header_line].0;
         let blanks = |s: &str| s.bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
-        let base = blanks(&text[line_start..]);
+        let base = indents[header_line] - line_start;
         // A YAML/Markdown list marker (`-`, `*`, `+`, `1.`, `1)`) puts the
         // item content at a deeper column. A line between the marker and the
         // content column ends the header only when it starts a new header;
@@ -480,7 +601,6 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
             base
         };
         let starts_header = |line: &str| {
-            let line = line.split(['\r', '\n']).next().unwrap_or("");
             if let Some(quote @ ('"' | '\'')) = line.chars().next() {
                 return line[1..].split_once(quote).is_some_and(|(_, rest)| {
                     rest.trim_start_matches([' ', '\t']).starts_with(':')
@@ -495,9 +615,13 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
                     .trim_start_matches([' ', '\t'])
                     .starts_with(':')
         };
-        let continues = |after: &str| {
-            let n = blanks(after);
-            n > content || (n > base && !starts_header(&after[n..]))
+        let continues = |line: usize, limit: usize| {
+            let n = indents[line] - lines[line].0;
+            n > content
+                || (n > base
+                    && !starts_header(
+                        &text[indents[line]..lines[line].1.min(limit).max(indents[line])],
+                    ))
         };
         let folds = |start: usize, end: usize| {
             text[start..end]
@@ -513,22 +637,27 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
                 })
         };
         let scheme = capture.name("scheme").expect("header scheme");
-        let quoted = !quote.is_empty() || text[..matched.start()].ends_with(['"', '\'']);
+        let preceding_byte = text.as_bytes()[..matched.start()].last();
+        let quoted = !quote.is_empty() || matches!(preceding_byte, Some(b'"' | b'\''));
+        let window = window_end(text, matched.end(), AUTH_WINDOW);
         if folds(matched.start(), matched.end()).any(|(_, next)| {
-            let after = &text[next..];
-            !continues(after) || (next <= scheme.start() && !quoted && blanks(after) <= content)
+            let line = line_index(&lines, next);
+            !continues(line, window)
+                || (next <= scheme.start() && !quoted && indents[line] - next <= content)
         }) {
             continue;
         }
         // Cut the value at the end of its continuation block before any
-        // per-value search, so each header costs only its own lines.
+        // per-value search, so each header costs only its own lines. The walk
+        // stops after a fixed byte window: rising indentation would otherwise
+        // make every header walk all of the lines after it.
         let value_line = line_index(&lines, matched.end());
-        let mut block_end = lines[value_line].1;
-        for &(start, end) in &lines[value_line + 1..] {
-            if !continues(&text[start..]) {
+        let mut block_end = lines[value_line].1.min(window);
+        for (line, &(start, end)) in lines.iter().enumerate().skip(value_line + 1) {
+            if start >= window || !continues(line, window) {
                 break;
             }
-            block_end = end;
+            block_end = end.min(window);
         }
         let raw = credential_text(text, &spans, matched.start(), matched.end(), block_end);
         let raw = if quote.is_empty() {
@@ -541,15 +670,26 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
         let (value, length) = grammar_value(&unfolded, "");
         let value = value.trim_end_matches(r"\n").trim_end_matches(r"\r");
         // Unquoted prose such as "the Authorization: Bearer header is ..."
-        // names the scheme; a lowercase word followed by more words is not
-        // a token.
-        let prose = !quoted
-            && value
-                .split_once(char::is_whitespace)
-                .is_some_and(|(first, _)| {
-                    !first.is_empty() && first.bytes().all(|b| b.is_ascii_lowercase())
-                });
-        if !prose && (quoted || value.len() >= 6) && literal(value) {
+        // names the scheme: a lowercase word that is a stop-word or a scheme
+        // noun, or is followed by a stop-word, is not a token. A lowercase
+        // token followed by other text (`abcdefghijklmnop -H ...`) still is.
+        let prose = !quoted && {
+            let mut words = value.split_whitespace();
+            let first = words.next().unwrap_or("");
+            let second = words
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(['.', ',', ';', ':'])
+                .to_ascii_lowercase();
+            !first.is_empty()
+                && first.bytes().all(|b| b.is_ascii_lowercase())
+                && (PROSE_STOP_WORDS.contains(&first)
+                    || (!second.is_empty()
+                        && (PROSE_NOUNS.contains(&first)
+                            || PROSE_STOP_WORDS.contains(&second.as_str()))))
+        };
+        let short = !quoted && (value.len() < 5 || PROSE_NOUNS.contains(&value));
+        if !prose && !short && literal(value) {
             found.push((
                 matched.start(),
                 matched.end() + length,
@@ -563,6 +703,7 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
         let matched = capture.get(0).expect("whole match");
         let line = line_index(&lines, matched.start());
         let (line_start, line_end) = lines[line];
+        let content_start = indents[line];
         // `==` and `===` compare; only adjacent signs count, so `= =`
         // stays an assignment of a value that starts with `=`.
         let comparison = text[matched.end()..].starts_with('=') && matched.as_str().ends_with('=');
@@ -576,50 +717,31 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
             continue;
         }
         // The match already consumed blanks after the first =, so this
-        // accepts == and = = but not a lone = assignment.
+        // accepts == and = = but not a lone = assignment. Batch comparisons
+        // are checked separately, with both operands, by `batch_comparisons`.
         if batch_variable
             && text[matched.end()..].starts_with('=')
-            && batch_if(&text[line_start..matched.start()])
+            && batch_if(&text[content_start..matched.start()])
         {
-            if !comparison {
-                continue;
-            }
-            let rhs_start = matched.end() + 1;
-            let rest = &text[rhs_start..line_end.max(rhs_start)];
-            let blank = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-            let rest = &rest[blank..];
-            let (rhs, length) = if let Some(quoted) = rest.strip_prefix('"') {
-                let close = quoted.find('"').unwrap_or(quoted.len());
-                (&quoted[..close], (close + 2).min(rest.len()))
-            } else {
-                let close = rest
-                    .find([' ', '\t', '(', ')', '&', '|'])
-                    .unwrap_or(rest.len());
-                (&rest[..close], close)
-            };
-            let whole_variable = rhs.len() > 2
-                && rhs.starts_with('%')
-                && rhs.ends_with('%')
-                && !rhs[1..rhs.len() - 1].contains(['%', ' ', '\t']);
-            if !rhs.is_empty() && !whole_variable && literal(rhs) {
-                found.push((
-                    matched.start(),
-                    rhs_start + blank + length,
-                    "local-connection-password",
-                ));
-            }
             continue;
         }
         let key = credential_key(raw_key);
         if password_key(&key) || (capture[1].contains('%') && malformed_password_key(&key)) {
             let prefix = &text[..matched.start()];
-            let line_text = &text[line_start..line_end];
-            let line = text[line_start..matched.start()]
-                .rsplit(['\'', '"'])
-                .next()
-                .unwrap_or("");
+            // Only a bounded stretch before the key decides its context
+            // (quote, JDBC prefix, `;`); rescanning the whole line prefix
+            // for every key on a long line would be quadratic.
+            let mut lookback = matched.start().saturating_sub(VALUE_WINDOW).max(line_start);
+            while !text.is_char_boundary(lookback) {
+                lookback += 1;
+            }
+            let window = &text[lookback..matched.start()];
+            let line = &window
+                [memchr::memrchr2(b'\'', b'"', window.as_bytes()).map_or(0, |quote| quote + 1)..];
             let line_offset = matched.start() - line.len();
-            let jdbc_offset = line.to_ascii_lowercase().rfind("jdbc:");
+            let jdbc_offset = memchr::memrchr_iter(b':', line.as_bytes())
+                .filter_map(|colon| colon.checked_sub(4))
+                .find(|&start| line.as_bytes()[start..start + 4].eq_ignore_ascii_case(b"jdbc"));
             // A password-like key that is itself a JDBC query parameter
             // (including percent-encoded or malformed spellings) uses the
             // JDBC value grammar.
@@ -630,11 +752,15 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
             let query = jdbc || line.trim_end_matches('`').ends_with(['?', '&']);
             let connection =
                 line.contains(';') || ["password", "pwd", "pass"].contains(&key.as_str());
-            let limit = if jdbc { line_end } else { text.len() };
+            let window = window_end(text, matched.end(), VALUE_WINDOW);
+            let limit = if jdbc { line_end.min(window) } else { window };
             let value_text = credential_text(text, &spans, matched.start(), matched.end(), limit);
+            let jdbc_quote = jdbc_offset
+                .filter(|_| jdbc)
+                .and_then(|offset| prefix[..line_offset + offset].chars().next_back())
+                .filter(|quote| matches!(quote, '\'' | '"'));
             let value_text = if jdbc {
-                let jdbc_start = line_offset + jdbc_offset.expect("JDBC prefix");
-                if let Some(quote @ ('\'' | '"')) = prefix[..jdbc_start].chars().next_back() {
+                if let Some(quote) = jdbc_quote {
                     &value_text[..value_text.find(quote).unwrap_or(value_text.len())]
                 } else {
                     value_text
@@ -644,7 +770,7 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
             };
             let (value, length) = if jdbc {
                 let length = value_text
-                    .find(['&', '\r', '\n'])
+                    .find(|c: char| c == '&' || (jdbc_quote.is_none() && c.is_whitespace()))
                     .unwrap_or(value_text.len());
                 (value_text[..length].to_owned(), length)
             } else if query {
@@ -655,21 +781,20 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
                 grammar_value(value_text, "")
             };
             let value = if query { percent_decode(&value) } else { value };
-            let trimmed = line_text.trim();
-            let code = ["let ", "const ", "var "]
-                .iter()
-                .any(|keyword| trimmed.starts_with(keyword))
-                || trimmed.ends_with(';');
-            let expression = line_text[matched.end() - line_start..]
-                .trim_end()
-                .trim_end_matches(';')
-                .trim_end();
-            if !query
-                && (code && (CALL.is_match(expression) || ENVIRONMENT_LOOKUP.is_match(expression))
-                    || expression.starts_with("os.environ[")
-                        && ENVIRONMENT_LOOKUP.is_match(expression))
-            {
-                continue;
+            // A `;` before the key marks a connection string, whose values
+            // may contain parentheses that only look like a call.
+            if !query && line_end <= window {
+                let rhs = text[matched.end()..line_end].trim_end();
+                let expression = rhs.trim_end_matches(';').trim_end();
+                let code = rhs.ends_with(';')
+                    || ["let ", "const ", "var "]
+                        .iter()
+                        .any(|keyword| text[content_start..].starts_with(keyword));
+                if ENVIRONMENT_LOOKUP.is_match(expression)
+                    || code && !line.contains(';') && CALL.is_match(expression)
+                {
+                    continue;
+                }
             }
             if literal(&value) {
                 found.push((
@@ -695,7 +820,12 @@ pub(super) fn scan(text: &str) -> Vec<Match> {
             (key.as_str() != "mailto").then_some((key.start(), capture.get(0)?.end(), false))
         }))
     {
-        let raw = credential_text(text, &spans, start, end, lines[line_index(&lines, end)].1);
+        // Userinfo and host fit in a fixed window; searching to the line end
+        // for `@` would cost the rest of a long line on every match.
+        let limit = lines[line_index(&lines, end)]
+            .1
+            .min(window_end(text, end, VALUE_WINDOW));
+        let raw = credential_text(text, &spans, start, end, limit);
         if !uri && (raw.starts_with("//") || raw.starts_with(char::is_whitespace)) {
             continue;
         }
@@ -2004,31 +2134,76 @@ mod tests {
         }
     }
 
+    /// Every value grammar must stay linear on adversarial input. Add an
+    /// entry here for each new grammar or value walk.
     #[test]
     fn c5_92_03_long_inputs_scan_in_linear_time() {
         let key = ["pass", "word"].concat();
-        let jdbc_line = format!("jdbc:postgresql://h/db?{key}=<secret>\n");
-        let jdbc = jdbc_line.repeat(300_000_usize.div_ceil(jdbc_line.len()));
-        let batch_fragment = "%A%==x ";
-        let batch = batch_fragment.repeat(30_000_usize.div_ceil(batch_fragment.len()));
+        let header = ["Author", "ization"].concat();
+        let fill = |unit: String| unit.repeat(200_000_usize.div_ceil(unit.len()));
+        let cases: Vec<(&str, String)> = vec![
+            (
+                "jdbc",
+                fill(format!("jdbc:postgresql://h/db?{key}=<secret>\n")),
+            ),
+            ("batch", "%A%==x ".repeat(30_000_usize.div_ceil(7))),
+            ("unclosed brace", format!("{key}={{\n").repeat(20_000)),
+            ("unclosed quote", format!("\"{key}=x\n").repeat(20_000)),
+            (
+                "authorization rising indentation",
+                (0..400)
+                    .map(|i| format!("{}{header}: Bearer x\n", " ".repeat(i)))
+                    .collect(),
+            ),
+            (
+                "authorization unclosed quote",
+                fill(format!("{header}: \"Bearer x\n  ")),
+            ),
+            (
+                "authorization folds",
+                fill(format!("{header}:\n   Bearer\n    ")),
+            ),
+            ("uri userinfo", fill("a://b:".to_owned()) + "@h"),
+            ("bare authority", fill(" b:".to_owned()) + "@h"),
+            (
+                "batch comparisons",
+                fill("if \"%DB_PASS%\"==\"\" (".to_owned()),
+            ),
+            (
+                "batch indentation",
+                " ".repeat(200_000) + &"if %X%==%Y% ".repeat(5_000),
+            ),
+            ("netrc", fill("machine m login l macdef x\n".to_owned())),
+            ("pgpass", fill("h:5432:d:u:<secret>\n".to_owned())),
+            ("connection", fill(format!("Server=h;{key}=<secret>;"))),
+        ];
         // Compile the lazy regexes outside the timed scans.
-        scan(&jdbc[..80]);
-        for text in [jdbc, batch] {
+        scan(&cases[0].1[..80]);
+        for (index, (name, text)) in cases.iter().enumerate() {
             // Best of three absorbs scheduler stalls on a loaded host; a
             // quadratic scan exceeds the bound on every attempt.
             let best = (0..3)
                 .map(|_| {
                     let started = std::time::Instant::now();
-                    assert!(scan(&text).is_empty());
+                    scan(text);
                     started.elapsed()
                 })
                 .min()
                 .expect("three attempts");
+            eprintln!("{name}: {best:?} for {} bytes", text.len());
+            let limit = std::time::Duration::from_secs(match index {
+                0 | 1 => 2,
+                2 | 4 => 6,
+                _ => 3,
+            });
             assert!(
-                best < std::time::Duration::from_secs(2),
-                "{best:?} for {} bytes",
+                best < limit,
+                "{name}: {best:?} for {} bytes (limit {limit:?})",
                 text.len()
             );
+        }
+        for (_, text) in &cases[..2] {
+            assert!(scan(text).is_empty());
         }
     }
 
@@ -2082,6 +2257,138 @@ mod tests {
                 &format!("{prefix} \"%{key}%\"==\"{value}\" ("),
                 Some("local-connection-password"),
             );
+        }
+    }
+
+    #[test]
+    fn c5r2_03_block_scalar_headers_with_indent_comment_and_tag() {
+        let header = ["Author", "ization"].concat();
+        let value = ["s3cr3t", "value"].concat();
+        for marker in [
+            "|2-",
+            ">1+",
+            ">-  # folded",
+            "|  # literal",
+            "!!str |",
+            "!str >-",
+        ] {
+            check(
+                &format!("headers:\n  {header}: {marker}\n    Bearer {value}"),
+                Some("local-http-authorization"),
+            );
+            check(
+                &format!("headers:\n  {header}: {marker}\n    Bearer <token>"),
+                None,
+            );
+        }
+    }
+
+    #[test]
+    fn c5r2_04_jdbc_values_end_at_whitespace() {
+        let key = ["pass", "word"].concat();
+        let value = ["S3cret", "Value"].concat();
+        check(
+            &format!("url=jdbc:postgresql://h/db?user=x&{key}=${{DB_PASSWORD}} # from env"),
+            None,
+        );
+        check(
+            &format!("url=jdbc:postgresql://h/db?user=x&{key}={value} # from vault"),
+            Some("local-jdbc-password"),
+        );
+        check(
+            &format!("url=\"jdbc:postgresql://h/db?{key}=${{DB_PASSWORD}} {value}\""),
+            Some("local-jdbc-password"),
+        );
+    }
+
+    #[test]
+    fn c5r2_05_batch_operand_order_and_operators() {
+        let key = ["DB_PASS", "WORD"].concat();
+        let value = ["S3cret", "Value"].concat();
+        for line in [
+            format!("if \"{value}\"==\"%{key}%\" goto ok"),
+            format!("if /i \"%{key}%\" EQU \"{value}\" goto ok"),
+            format!("if not \"%{key}%\" neq \"{value}\" goto ok"),
+            format!("if \"{value}\" EQU \"%{key}%\" goto ok"),
+            format!("if \"!{key}!\"==\"{value}\" goto ok"),
+            format!("{}if \"%{key}%\"==\"{value}\" goto ok", " ".repeat(300)),
+        ] {
+            check(&line, Some("local-connection-password"));
+        }
+        for line in [
+            format!("if \"%{key}%\"==\"!EXPECTED!\" goto ok"),
+            format!("if \"!EXPECTED!\" EQU \"%{key}%\" goto ok"),
+            format!("if /i \"%{key}%\" EQU \"\" goto missing"),
+            format!("if \"%{key}%\" NEQ \"<secret>\" goto ok"),
+            format!("if \"%USERNAME%\"==\"{value}\" goto ok"),
+            format!("{}if \"%{key}%\"==\"\" echo missing", " ".repeat(300)),
+            format!("{}if \"%{key}%\"==\"\" echo missing", "\t ".repeat(300)),
+        ] {
+            check(&line, None);
+        }
+    }
+
+    #[test]
+    fn c5r2_06_dotted_keys_need_a_password_segment() {
+        for line in [
+            "encoder.two-pass=enabled",
+            "test.pass=true",
+            "check-pass = ok",
+            "app.db_pass=enabled",
+        ] {
+            check(line, None);
+        }
+        let value = ["S3cret", "Value"].concat();
+        for key in ["db_pass", "app.pwd", "tls.passphrase", "db-password"] {
+            check(&format!("{key}={value}"), Some("local-connection-password"));
+        }
+    }
+
+    #[test]
+    fn c5r2_07_calls_with_literals_are_not_exempt() {
+        let key = ["pass", "word"].concat();
+        let value = ["S3cret", "Value"].concat();
+        for line in [
+            format!("const {key} = Buffer.from(\"{value}\").toString();"),
+            format!("let {key} = String::from(\"{value}\");"),
+            format!("const {key} = atob(\"UzNjcmV0VmFsdWU=\");"),
+            format!("Server=h;{}=abc(def);", ["Pass", "word"].concat()),
+            format!("{key} = os.environ.get(\"DB_PASSWORD\", \"{value}\")"),
+        ] {
+            check(&line, Some("local-connection-password"));
+        }
+        for line in [
+            format!("{key} = getpass.getpass()"),
+            format!("{key} = getpass(\"Database: \")"),
+            format!("{key} = os.environ.get(\"DB_PASSWORD\")"),
+            format!("{key} = os.getenv('DB_PASSWORD')"),
+            format!("{key} = ENV.fetch(\"DB_PASSWORD\")"),
+            format!("let {key} = std::env::var(\"DB_PASSWORD\")?;"),
+            format!("let {key} = read_{key}(&config)?;"),
+        ] {
+            check(&line, None);
+        }
+    }
+
+    #[test]
+    fn c5r2_09_authorization_prose_boundary() {
+        let header = ["Author", "ization"].concat();
+        for line in [
+            format!("curl -H '{header}: Bearer abcdefghijklmnop' -H more"),
+            format!("{header}: Bearer abcdefghijklmnop -H more"),
+            format!("{header}: Basic abc12"),
+        ] {
+            check(&line, Some("local-http-authorization"));
+        }
+        for line in [
+            format!("{header}: Bearer header with each request."),
+            format!("{header}: Basic scheme is deprecated."),
+            format!("{header}: Bearer tokens rotate daily"),
+            format!("{header}: Basic or Digest"),
+            format!("{header}: Basic auth"),
+            format!("{header}: Bearer xyz"),
+        ] {
+            check(&line, None);
         }
     }
 }
