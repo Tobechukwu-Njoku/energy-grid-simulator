@@ -36,8 +36,8 @@ payload endpoint was called to make such a claim.
 The governing sources are [D-30 (per-dataset rights/share-alike ban), D-56
 (research classification), D-57 (free historical prices), D-60/D-71 (all-GB
 132 kV and missing-parameter acquisition), D-65 (target-only heavy work),
-D-70 (reconstruction/as-of), D-72 (baseline) and D-91 (current bulk acquisition
-roles)](../requirements/03-decisions-log.md),
+D-70 (reconstruction/as-of), D-72 (baseline) and D-91 (supersedes the Gemini parts of D-62)
+for current bulk acquisition roles](../requirements/03-decisions-log.md),
 [FR-1–5, FR-19, FR-21 and NFR-1/2](../requirements/04-requirements.md), and
 accepted [ADR 0002](../architecture/adr/0002-network-and-scenario-data-model.md)
 and [ADR 0004](../architecture/adr/0004-storage-topology.md). Requirements links
