@@ -72,8 +72,8 @@ pub fn mip_gap(
         return Gap::Unknown(UnknownGap::NonFinite);
     }
     let consistent = match sense {
-        ObjectiveSense::Minimise => bound <= incumbent + tolerance,
-        ObjectiveSense::Maximise => bound >= incumbent - tolerance,
+        ObjectiveSense::Minimise => bound - incumbent <= tolerance,
+        ObjectiveSense::Maximise => incumbent - bound <= tolerance,
     };
     if !consistent {
         return Gap::Unknown(UnknownGap::IncompatibleBound);
@@ -198,7 +198,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug: rounding the tolerance threshold admits a wrong-side bound beyond tolerance"]
     fn wrong_side_bound_just_beyond_tolerance_is_rejected() {
         let bound = 1.0 + f64::EPSILON;
         let tolerance = 0.75 * f64::EPSILON;
