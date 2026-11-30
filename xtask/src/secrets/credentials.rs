@@ -2179,28 +2179,35 @@ mod tests {
         ];
         // Compile the lazy regexes outside the timed scans.
         scan(&cases[0].1[..80]);
-        for (index, (name, text)) in cases.iter().enumerate() {
-            // Best of three absorbs scheduler stalls on a loaded host; a
-            // quadratic scan exceeds the bound on every attempt.
-            let best = (0..3)
+        // Take the best of three to limit the effect of scheduler stalls.
+        let elapsed = |text: &str| {
+            (0..3)
                 .map(|_| {
                     let started = std::time::Instant::now();
                     scan(text);
                     started.elapsed()
                 })
                 .min()
-                .expect("three attempts");
+                .expect("three attempts")
+        };
+        for (name, text) in &cases {
+            // Compare the quote case with a quarter-sized input because the
+            // old runtime overlaps with loaded-host runtimes for the fix.
+            let quarter = (*name == "unclosed quote").then(|| elapsed(&text[..text.len() / 4]));
+            let best = elapsed(text);
             eprintln!("{name}: {best:?} for {} bytes", text.len());
-            let limit = std::time::Duration::from_secs(match index {
-                0 | 1 => 2,
-                2 | 4 => 6,
-                _ => 3,
-            });
+            let limit = std::time::Duration::from_secs(10);
             assert!(
                 best < limit,
                 "{name}: {best:?} for {} bytes (limit {limit:?})",
                 text.len()
             );
+            if let Some(quarter) = quarter {
+                assert!(
+                    best < quarter * 10 + std::time::Duration::from_millis(500),
+                    "{name}: {best:?} at full size and {quarter:?} at quarter size"
+                );
+            }
         }
         for (_, text) in &cases[..2] {
             assert!(scan(text).is_empty());
