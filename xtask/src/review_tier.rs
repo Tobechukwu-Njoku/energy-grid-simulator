@@ -1,7 +1,6 @@
 //! Classify pull-request changes and check GitHub reviews for the current head.
 
-use std::collections::HashSet;
-use std::ops::RangeInclusive;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -109,18 +108,6 @@ fn is_integration_test(path: &str, root_package: bool) -> bool {
     }
 }
 
-fn added_line_ranges(diff: &str) -> impl Iterator<Item = RangeInclusive<usize>> + '_ {
-    diff.lines().filter_map(|line| {
-        let header = line.strip_prefix("@@ ")?;
-        let range = header.split_whitespace().nth(1)?.strip_prefix('+')?;
-        let (start, count) = range.split_once(',').unwrap_or((range, "1"));
-        let start = start.parse::<usize>().ok()?;
-        let count = count.parse::<usize>().ok()?;
-        let end = start.checked_add(count.checked_sub(1)?)?;
-        Some(start..=end)
-    })
-}
-
 fn is_test_only(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("cfg")
@@ -207,12 +194,11 @@ fn external_test_modules(
     visit(&source.items, &directory, parent, false, files, tests);
 }
 
-/// Lines holding Rust tokens other than doc comments, so blank lines and
-/// comments never count as a test change.
-fn code_lines(source_text: &str) -> HashSet<usize> {
-    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+/// Render code tokens without the doc attributes produced from doc comments.
+fn code_tokens(stream: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    use proc_macro2::{Delimiter, Group, TokenTree};
 
-    fn is_doc(group: &proc_macro2::Group) -> bool {
+    fn is_doc(group: &Group) -> bool {
         group.delimiter() == Delimiter::Bracket
             && matches!(
                 group.stream().into_iter().next(),
@@ -220,56 +206,58 @@ fn code_lines(source_text: &str) -> HashSet<usize> {
             )
     }
 
-    fn walk(stream: TokenStream, lines: &mut HashSet<usize>) {
-        let tokens: Vec<TokenTree> = stream.into_iter().collect();
-        let mut index = 0;
-        while index < tokens.len() {
-            // `///` and `//!` arrive as `#[doc = ...]` and `#![doc = ...]`.
-            if let TokenTree::Punct(hash) = &tokens[index]
-                && hash.as_char() == '#'
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let mut code = proc_macro2::TokenStream::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        // `///` and `//!` arrive as `#[doc = ...]` and `#![doc = ...]`.
+        if let TokenTree::Punct(hash) = &tokens[index]
+            && hash.as_char() == '#'
+        {
+            let bang = matches!(
+                tokens.get(index + 1),
+                Some(TokenTree::Punct(punct)) if punct.as_char() == '!'
+            );
+            let group = index + 1 + usize::from(bang);
+            if let Some(TokenTree::Group(attr)) = tokens.get(group)
+                && is_doc(attr)
             {
-                let bang = matches!(
-                    tokens.get(index + 1),
-                    Some(TokenTree::Punct(punct)) if punct.as_char() == '!'
-                );
-                let group = index + 1 + usize::from(bang);
-                if let Some(TokenTree::Group(attr)) = tokens.get(group)
-                    && is_doc(attr)
-                {
-                    index = group + 1;
-                    continue;
-                }
+                index = group + 1;
+                continue;
             }
-            let token = &tokens[index];
-            if let TokenTree::Group(group) = token {
-                lines.insert(group.span_open().start().line);
-                lines.insert(group.span_close().start().line);
-                walk(group.stream(), lines);
-            } else {
-                let span = token.span();
-                lines.extend(span.start().line..=span.end().line);
-            }
-            index += 1;
         }
+        let token = match &tokens[index] {
+            TokenTree::Group(group) => {
+                Group::new(group.delimiter(), code_tokens(group.stream())).into()
+            }
+            token => token.clone(),
+        };
+        code.extend(std::iter::once(token));
+        index += 1;
     }
-
-    let mut lines = HashSet::new();
-    if let Ok(stream) = source_text.parse::<TokenStream>() {
-        walk(stream, &mut lines);
-    }
-    lines
+    code
 }
 
-fn rust_test_changed(source_text: &str, diff: &str, integration: bool) -> bool {
-    use syn::{spanned::Spanned as _, visit::Visit as _};
+fn rust_source_changed(before: &str, after: &str) -> bool {
+    let tokens = |source: &str| {
+        source
+            .parse::<proc_macro2::TokenStream>()
+            .map(|stream| code_tokens(stream).to_string())
+    };
+    matches!((tokens(before), tokens(after)), (Ok(old), Ok(new)) if old != new)
+}
 
-    struct TestRanges {
-        ranges: Vec<RangeInclusive<usize>>,
+fn rust_test_items(source_text: &str, integration: bool) -> Option<Vec<String>> {
+    use quote::ToTokens as _;
+    use syn::visit::Visit as _;
+
+    struct TestItems {
+        tokens: Vec<String>,
         integration: bool,
         in_test_module: bool,
     }
 
-    impl<'ast> syn::visit::Visit<'ast> for TestRanges {
+    impl<'ast> syn::visit::Visit<'ast> for TestItems {
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
             // Any attribute ending in `test` (`#[test]`, `#[tokio::test]`)
             // marks a test; in an integration test file, so does any
@@ -281,37 +269,54 @@ fn rust_test_changed(source_text: &str, diff: &str, integration: bool) -> bool {
                     .is_some_and(|segment| segment.ident == "test")
             });
             if marked || (self.integration && self.in_test_module) {
-                self.ranges
-                    .push(item.span().start().line..=item.span().end().line);
+                self.tokens
+                    .push(code_tokens(item.to_token_stream()).to_string());
+            } else {
+                syn::visit::visit_item_fn(self, item);
             }
-            syn::visit::visit_item_fn(self, item);
         }
 
         fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            if !self.integration && item.content.is_some() && is_test_only(&item.attrs) {
+                self.tokens
+                    .push(code_tokens(item.to_token_stream()).to_string());
+                return;
+            }
             let enclosing_test_module = self.in_test_module;
             self.in_test_module |= is_test_only(&item.attrs);
-            if !self.integration && item.content.is_some() && is_test_only(&item.attrs) {
-                self.ranges
-                    .push(item.span().start().line..=item.span().end().line);
-            }
             syn::visit::visit_item_mod(self, item);
             self.in_test_module = enclosing_test_module;
         }
     }
 
-    let Ok(source) = syn::parse_file(source_text) else {
-        return false;
-    };
-    let mut tests = TestRanges {
-        ranges: Vec::new(),
+    let source = syn::parse_file(source_text).ok()?;
+    let mut tests = TestItems {
+        tokens: Vec::new(),
         integration,
         in_test_module: false,
     };
     tests.visit_file(&source);
-    let code = code_lines(source_text);
-    added_line_ranges(diff)
-        .flatten()
-        .any(|line| code.contains(&line) && tests.ranges.iter().any(|test| test.contains(&line)))
+    Some(tests.tokens)
+}
+
+fn rust_test_changed(before: &str, after: &str, integration: bool) -> bool {
+    let (Some(before), Some(after)) = (
+        rust_test_items(before, integration),
+        rust_test_items(after, integration),
+    ) else {
+        return false;
+    };
+    let mut unchanged = HashMap::new();
+    for tokens in before {
+        *unchanged.entry(tokens).or_insert(0usize) += 1;
+    }
+    for tokens in after {
+        match unchanged.get_mut(&tokens) {
+            Some(count) if *count > 0 => *count -= 1,
+            _ => return true,
+        }
+    }
+    false
 }
 
 /// A conventional `feat` or `fix` title, with an optional scope and `!`,
@@ -441,8 +446,8 @@ fn has_test_change(
         if path.ends_with(".rs") {
             let integration = is_integration_test(path, root_package);
             if integration || in_rust_tree(path) {
-                let (source, diff) = read(path)?;
-                if rust_test_changed(&source, &diff, integration) {
+                let (before, after) = read(path)?;
+                if rust_test_changed(&before, &after, integration) {
                     return Ok(true);
                 }
             }
@@ -463,6 +468,7 @@ fn has_external_test_change(
     candidates: &str,
     listing: &str,
     mut read: impl FnMut(&str) -> Result<String, String>,
+    mut changed: impl FnMut(&str) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let candidates: HashSet<_> = paths(candidates)
         .filter(|path| {
@@ -482,9 +488,13 @@ fn has_external_test_change(
         let source = read(path.to_str().expect("paths came from strings"))?;
         if source.contains("cfg") && source.contains("test") {
             external_test_modules(path, &source, &files, &mut tests);
-            if tests.iter().any(|path| candidates.contains(path.as_path())) {
-                return Ok(true);
-            }
+        }
+    }
+    for path in tests {
+        if candidates.contains(path.as_path())
+            && changed(path.to_str().expect("paths came from strings"))?
+        {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -576,29 +586,23 @@ pub fn check(ctx: &Ctx, main: &str, pull: &PullRequest) -> Result<Vec<Finding>, 
                 .map_err(|error| format!("Cargo.toml: {error}"))?;
             root_package = manifest.get("package").is_some_and(Item::is_table_like);
         }
-        let test_changed = has_test_change(&test_candidates, root_package, |path| {
+        let read_versions = |path: &str| {
             let body = git(&ctx.repo, &["show", &format!("{merged}:{path}")])?;
-            let diff = git(
+            let base = git(
                 &ctx.repo,
-                &[
-                    "diff",
-                    "--unified=0",
-                    "--inter-hunk-context=0",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--text",
-                    "--no-renames",
-                    main,
-                    merged,
-                    "--",
-                    &format!(":(literal){path}"),
-                ],
+                &["ls-tree", main, "--", &format!(":(literal){path}")],
             )?;
+            let before = if base.is_empty() {
+                Vec::new()
+            } else {
+                git(&ctx.repo, &["show", &format!("{main}:{path}")])?
+            };
             Ok((
+                String::from_utf8_lossy(&before).into_owned(),
                 String::from_utf8_lossy(&body).into_owned(),
-                String::from_utf8_lossy(&diff).into_owned(),
             ))
-        })?;
+        };
+        let test_changed = has_test_change(&test_candidates, root_package, read_versions)?;
         if !test_changed {
             let files = git(&ctx.repo, &["ls-tree", "-r", "--name-only", "-z", merged])?;
             if !has_external_test_change(
@@ -607,6 +611,10 @@ pub fn check(ctx: &Ctx, main: &str, pull: &PullRequest) -> Result<Vec<Finding>, 
                 |path| {
                     let body = git(&ctx.repo, &["show", &format!("{merged}:{path}")])?;
                     Ok(String::from_utf8_lossy(&body).into_owned())
+                },
+                |path| {
+                    let (before, after) = read_versions(path)?;
+                    Ok(rust_source_changed(&before, &after))
                 },
             )? {
                 findings.push(Finding::general(
@@ -762,12 +770,7 @@ mod tests {
 
     #[test]
     fn only_real_test_targets_in_supported_directories_count() {
-        let test_source = |_: &str| {
-            Ok((
-                "#[test]\nfn grid() {}\n".to_owned(),
-                "@@ -0,0 +1,2 @@\n+#[test]\n+fn grid() {}".to_owned(),
-            ))
-        };
+        let test_source = |_: &str| Ok((String::new(), "#[test]\nfn grid() {}\n".to_owned()));
         for path in [
             "crates/domain/tests/grid.rs",
             "xtask/tests/common/mod.rs",
@@ -798,98 +801,79 @@ mod tests {
 
     #[test]
     fn integration_tests_require_code_inside_test_functions() {
-        let changed = |source: &str, diff: &str| {
+        let changed = |before: &str, after: &str| {
             has_test_change("xtask/tests/grid.rs", false, |_| {
-                Ok((source.to_owned(), diff.to_owned()))
+                Ok((before.to_owned(), after.to_owned()))
             })
             .expect("integration test change")
         };
-        assert!(!changed("", ""));
-        assert!(!changed("// #[test] fn fake() {}\n", "@@ -0,0 +1 @@"));
-        assert!(!changed("/* #[test]\nfn fake() {} */\n", "@@ -0,0 +1,2 @@"));
-        let source = concat!(
-            "#[test]\n",                  // 1
-            "fn grid() {\n",              // 2
-            "    let load = 1;\n",        // 3
-            "\n",                         // 4
-            "    // a comment\n",         // 5
-            "    /* block\n",             // 6
-            "       comment */\n",        // 7
-            "    /// doc comment\n",      // 8
-            "    assert_eq!(load, 1);\n", // 9
-            "}\n",                        // 10
-            "fn helper() -> u8 {\n",      // 11
-            "    1\n",                    // 12
-            "}\n",                        // 13
-            "#[cfg(test)]\n",             // 14
-            "mod tests {\n",              // 15
-            "    fn nested() {\n",        // 16
-            "        let _ = 2;\n",       // 17
-            "    }\n",                    // 18
-            "}\n",                        // 19
-            "#[tokio::test]\n",           // 20
-            "async fn flows() {\n",       // 21
-            "    let _ = 3;\n",           // 22
-            "}\n",                        // 23
-        );
-        // Edits inside an existing test function body count.
-        assert!(changed(source, "@@ -3 +3 @@"));
-        assert!(changed(source, "@@ -9 +9 @@"));
-        assert!(changed(source, "@@ -2 +2 @@"));
-        assert!(changed(source, "@@ -0,0 +1 @@"));
-        // So do edits inside a function in a `#[cfg(test)]` module.
-        assert!(changed(source, "@@ -17 +17 @@"));
-        // A path-qualified test attribute marks a test too.
-        assert!(changed(source, "@@ -22 +22 @@"));
-        assert!(changed(source, "@@ -19,0 +20 @@"));
-        // Blank and comment-only lines never count.
-        assert!(!changed(source, "@@ -4,0 +4,5 @@"));
-        // Code outside test functions does not count.
-        assert!(!changed(source, "@@ -12 +12 @@"));
-        assert!(!changed(source, "@@ -15 +15 @@\n@@ -19 +19 @@"));
-        assert!(!changed(source, "@@ -3 +2,0 @@"));
+        let source = "#[test] fn grid() { assert!(true); }";
+        assert!(changed("", source));
+        assert!(!changed("", "// #[test] fn fake() {}"));
+        assert!(!changed("", "/* #[test]\nfn fake() {} */"));
         assert!(!changed(
-            "#[cfg(test)]\nmod tests {\n    // fn fake() {}\n}\n",
-            "@@ -2,0 +3 @@"
+            "#[test]\nfn grid() {\n    assert!(true);\n}",
+            "#[test]\nfn grid() {\n    assert!(true); // explanation\n}"
+        ));
+        assert!(!changed(
+            source,
+            "#[test]\nfn grid() {\n    assert!(\n        true\n    );\n}"
+        ));
+        assert!(!changed(
+            source,
+            "/// Test docs\n#[test] fn grid() { /* setup */ assert!(true); }"
+        ));
+        assert!(changed(source, "#[test] fn grid() { assert!(false); }"));
+        assert!(!changed(
+            source,
+            "#[test] fn grid() { assert!(true); } fn helper() -> u8 { 2 }"
+        ));
+        assert!(!changed(source, ""));
+        assert!(!changed(
+            "",
+            "#[cfg(test)] mod tests { const LOAD: u8 = 1; }"
+        ));
+        assert!(changed(
+            "#[cfg(test)] mod tests { fn nested() { let _ = 1; } }",
+            "#[cfg(test)] mod tests { fn nested() { let _ = 2; } }"
+        ));
+        assert!(changed(
+            "#[tokio::test] async fn flows() { assert!(true); }",
+            "#[tokio::test] async fn flows() { assert!(false); }"
         ));
     }
 
     #[test]
     fn inline_test_changes_must_overlap_test_items() {
-        let source = concat!(
-            "fn production() {}\n",
-            "#[tokio::test]\n",
-            "fn grid() {\n",
-            "    assert!(true);\n",
-            "}\n",
-            "#[cfg(test)]\n",
-            "mod tests {\n",
-            "    fn helper() {}\n",
-            "}\n",
-            "#[cfg(test)]\n",
-            "fn test_only_helper() {}\n",
-            "const TEXT: &str = \"#[test]\";\n",
-        );
-        let changed = |diff: &str| {
+        let changed = |before: &str, after: &str| {
             has_test_change("crates/domain/src/grid.rs", false, |_| {
-                Ok((source.to_owned(), diff.to_owned()))
+                Ok((before.to_owned(), after.to_owned()))
             })
             .expect("inline test change")
         };
-        assert!(changed("@@ -2 +2 @@\n-#[ignore]\n+#[test]"));
-        assert!(changed("@@ -4 +4 @@"));
-        assert!(changed("@@ -7,0 +8,2 @@"));
-        assert!(changed("@@ -0,0 +1,12 @@"));
-        assert!(!changed("@@ -1 +1 @@\n@@ -10,3 +10,3 @@"));
-        let comment_only = has_test_change("crates/domain/src/grid.rs", false, |_| {
-            Ok((
-                "#[test]\nfn grid() {\n    // note\n\n}\n".to_owned(),
-                "@@ -2,0 +3,2 @@".to_owned(),
-            ))
-        })
-        .expect("inline comment change");
-        assert!(!comment_only);
-        assert!(!changed("@@ -4 +3,0 @@"));
+        let source = "#[tokio::test] async fn grid() { assert!(true); }";
+        assert!(changed("", source));
+        assert!(!changed(
+            source,
+            "#[tokio::test] async fn grid() { assert!(true); // explanation\n}"
+        ));
+        assert!(changed(
+            source,
+            "#[tokio::test] async fn grid() { assert!(false); }"
+        ));
+        assert!(!changed(
+            source,
+            "#[tokio::test] async fn grid() { assert!(true); } fn production() {}"
+        ));
+        assert!(!changed("", "#[cfg(test)] fn test_only_helper() {}"));
+        assert!(changed(
+            "#[cfg(test)] mod tests { fn helper() {} }",
+            "#[cfg(test)] mod tests { fn helper() { assert!(true); } }"
+        ));
+        assert!(!changed(
+            "#[cfg(test)] mod tests {}",
+            "#[cfg(test)] mod tests { // fn fake() {}\n}"
+        ));
     }
 
     #[test]
@@ -901,6 +885,7 @@ mod tests {
                     r#"
                 #[cfg(test)] mod flat;
                 #[cfg(test)] mod nested;
+                #[cfg(test)] mod unchanged;
                 #[cfg(test)] "#,
                     "#",
                     r#"[path = "custom.rs"] mod renamed;
@@ -913,6 +898,7 @@ mod tests {
             ("xtask/src/custom.rs", ""),
             ("xtask/src/renamed.rs", ""),
             ("xtask/src/production.rs", ""),
+            ("xtask/src/unchanged.rs", ""),
             (
                 "xtask/lib.rs",
                 "#[cfg(test)] #[path = \"tests/grid.rs\"] mod grid;",
@@ -924,19 +910,33 @@ mod tests {
             .map(|(path, _)| format!("{path}\0"))
             .collect();
         let changed = |candidate| {
-            has_external_test_change(candidate, &listing, |path| {
-                Ok(sources
-                    .iter()
-                    .find(|(name, _)| *name == path)
-                    .unwrap()
-                    .1
-                    .to_owned())
-            })
+            has_external_test_change(
+                candidate,
+                &listing,
+                |path| {
+                    Ok(sources
+                        .iter()
+                        .find(|(name, _)| *name == path)
+                        .unwrap()
+                        .1
+                        .to_owned())
+                },
+                |path| {
+                    let before = "fn grid() {\n    assert!(true);\n}";
+                    let after = if path == "xtask/src/unchanged.rs" {
+                        "fn grid() {\n    assert!(true); // explanation\n}"
+                    } else {
+                        "fn grid() {\n    assert!(false);\n}"
+                    };
+                    Ok(rust_source_changed(before, after))
+                },
+            )
             .expect("external test change")
         };
         assert!(changed("xtask/src/flat.rs"));
         assert!(changed("xtask/src/nested/mod.rs"));
         assert!(changed("xtask/src/custom.rs"));
+        assert!(!changed("xtask/src/unchanged.rs"));
         assert!(!changed("xtask/src/renamed.rs"));
         assert!(!changed("xtask/src/production.rs"));
         assert!(!changed("xtask/tests/grid.rs"));
