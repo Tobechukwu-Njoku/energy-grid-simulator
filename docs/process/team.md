@@ -31,10 +31,11 @@ or a dismissal revokes it; the author never counts. The tier 2 cross-vendor
 comment is checked by people, not by the gate. Historical reports are in the
 [archive](../../archive/reviews/).
 
-After approving, re-run the latest `review-tier` job for the PR. If the owner dismisses
-an approval or requests changes after the job passed, the owner must re-run
-`review-tier` and confirm it fails before any merge can proceed. Pause auto-merge
-while the check still shows the stale approval.
+After approving, re-run the latest `review-tier` job for the PR. Dismissing an
+approval does not re-run `review-tier`, so branch protection blocks the merge
+through its required approval and stale approval dismissal settings.
+If the owner requests changes after the job passed, pause auto-merge, re-run
+`review-tier` and confirm it fails.
 
 If `trusted-gates.yml` changed on main, push an empty commit or close and reopen
 the PR to trigger a fresh run. A manual re-run uses the earlier workflow.
@@ -52,8 +53,11 @@ workflow file. Keep the workflow name-spoof scan.
 
 Build M0 features from the [requirements backlog](../requirements/04-requirements.md),
 each with tests. A `feat` or `fix` title requires a test change. For Rust, this
-means a change to a crate’s `tests/` directory or added or modified lines
-within a `#[test]` function or a `#[cfg(test)]` module. Pause docs and decision PRs unless they unblock a feature. Keep the
+means added or modified lines within a `#[test]` function or a `#[cfg(test)]`
+module, or a change to an external test module. A Rust file in a crate’s
+`tests/` directory must add a `#[test]` attribute on a function or a line
+declaring a `fn` inside a `#[cfg(test)]` module. Comments alone do not count.
+Pause docs and decision PRs unless they unblock a feature. Keep the
 decisions log for product decisions.
 
 A reviewer finding seen twice becomes a lint rule or a test.

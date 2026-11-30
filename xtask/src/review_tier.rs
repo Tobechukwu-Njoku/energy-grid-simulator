@@ -25,8 +25,8 @@ pub(crate) const POLICY_PATTERNS: &[&str] = &[
     "/xtask/",
     "/docs/process/",
     "/docs/security/",
-    "/AGENTS.md",
-    "/CLAUDE.md",
+    "AGENTS.md",
+    "CLAUDE.md",
     "/CONTRIBUTING.md",
     "/SECURITY.md",
     "/deny.toml",
@@ -206,19 +206,40 @@ fn external_test_modules(
     visit(&source.items, &directory, parent, false, files, tests);
 }
 
-fn inline_test_changed(source: &str, diff: &str) -> bool {
+fn rust_test_changed(source_text: &str, diff: &str, integration: bool) -> bool {
     use syn::{spanned::Spanned as _, visit::Visit as _};
 
-    struct TestRanges(Vec<RangeInclusive<usize>>);
-    impl TestRanges {
+    struct TestRanges<'a> {
+        ranges: Vec<RangeInclusive<usize>>,
+        lines: Vec<&'a str>,
+        integration: bool,
+        in_test_module: bool,
+    }
+    impl TestRanges<'_> {
         fn record(&mut self, span: proc_macro2::Span) {
-            self.0.push(span.start().line..=span.end().line);
+            self.ranges.push(span.start().line..=span.end().line);
+        }
+
+        fn record_marker(&mut self, span: proc_macro2::Span, marker: &str) {
+            let line = span.start().line;
+            if line == span.end().line && self.lines[line - 1].contains(marker) {
+                self.record(span);
+            }
         }
     }
 
-    impl<'ast> syn::visit::Visit<'ast> for TestRanges {
+    impl<'ast> syn::visit::Visit<'ast> for TestRanges<'_> {
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            if item.attrs.iter().any(|attr| {
+            if self.integration {
+                for attr in &item.attrs {
+                    if attr.path().is_ident("test") {
+                        self.record_marker(attr.span(), "#[test]");
+                    }
+                }
+                if self.in_test_module {
+                    self.record_marker(item.sig.fn_token.span, "fn ");
+                }
+            } else if item.attrs.iter().any(|attr| {
                 attr.path()
                     .segments
                     .last()
@@ -230,21 +251,33 @@ fn inline_test_changed(source: &str, diff: &str) -> bool {
         }
 
         fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-            if item.content.is_some() && is_test_only(&item.attrs) {
+            let enclosing_test_module = self.in_test_module;
+            self.in_test_module |= is_test_only(&item.attrs);
+            if !self.integration && item.content.is_some() && is_test_only(&item.attrs) {
                 self.record(item.span());
             }
             syn::visit::visit_item_mod(self, item);
+            self.in_test_module = enclosing_test_module;
         }
     }
 
-    let Ok(source) = syn::parse_file(source) else {
+    let Ok(source) = syn::parse_file(source_text) else {
         return false;
     };
-    let mut tests = TestRanges(Vec::new());
+    let mut tests = TestRanges {
+        ranges: Vec::new(),
+        lines: if integration {
+            source_text.lines().collect()
+        } else {
+            Vec::new()
+        },
+        integration,
+        in_test_module: false,
+    };
     tests.visit_file(&source);
     added_line_ranges(diff).any(|added| {
         tests
-            .0
+            .ranges
             .iter()
             .any(|test| added.start() <= test.end() && test.start() <= added.end())
     })
@@ -375,12 +408,10 @@ fn has_test_change(
 ) -> Result<bool, String> {
     for path in paths(listing) {
         if path.ends_with(".rs") {
-            if is_integration_test(path, root_package) {
-                return Ok(true);
-            }
-            if in_rust_tree(path) {
+            let integration = is_integration_test(path, root_package);
+            if integration || in_rust_tree(path) {
                 let (source, diff) = read(path)?;
-                if inline_test_changed(&source, &diff) {
+                if rust_test_changed(&source, &diff, integration) {
                     return Ok(true);
                 }
             }
@@ -403,7 +434,9 @@ fn has_external_test_change(
     mut read: impl FnMut(&str) -> Result<String, String>,
 ) -> Result<bool, String> {
     let candidates: HashSet<_> = paths(candidates)
-        .filter(|path| in_rust_tree(path) && path.ends_with(".rs"))
+        .filter(|path| {
+            in_rust_tree(path) && path.ends_with(".rs") && !is_integration_test(path, false)
+        })
         .map(Path::new)
         .collect();
     if candidates.is_empty() {
@@ -618,6 +651,11 @@ mod tests {
             "docs/process/team.md",
             "docs/security/ci-runner-policy.md",
             "AGENTS.md",
+            "CLAUDE.md",
+            "docs/requirements/AGENTS.md",
+            "archive/reviews/CLAUDE.md",
+            "crates/api/src/AGENTS.md",
+            ".claude/skills/review/SKILL.md",
             ".config/nextest.toml",
             "crates/domain/.config/nextest.toml",
             "clippy.toml",
@@ -663,14 +701,19 @@ mod tests {
 
     #[test]
     fn only_real_test_targets_in_supported_directories_count() {
-        let no_source = |_: &str| Ok((String::new(), String::new()));
+        let test_source = |_: &str| {
+            Ok((
+                "#[test]\nfn grid() {}\n".to_owned(),
+                "@@ -0,0 +1,2 @@\n+#[test]\n+fn grid() {}".to_owned(),
+            ))
+        };
         for path in [
             "crates/domain/tests/grid.rs",
             "xtask/tests/common/mod.rs",
             "spikes/example/tests/grid.rs",
             "spikes/example/test_grid.py",
         ] {
-            assert!(has_test_change(path, false, no_source).expect("test target"));
+            assert!(has_test_change(path, false, test_source).expect("test target"));
         }
         for path in [
             "tests/grid.rs",
@@ -682,9 +725,36 @@ mod tests {
             "tests/README.md",
             "tests/grid.js",
         ] {
-            assert!(!has_test_change(path, false, no_source).expect("non-test target"));
+            assert!(
+                !has_test_change(path, false, |_| Ok((String::new(), String::new())))
+                    .expect("non-test target")
+            );
         }
-        assert!(has_test_change("tests/grid.rs", true, no_source).expect("root integration test"));
+        assert!(
+            has_test_change("tests/grid.rs", true, test_source).expect("root integration test")
+        );
+    }
+
+    #[test]
+    fn integration_tests_require_added_test_markers() {
+        let changed = |source: &str, diff: &str| {
+            has_test_change("xtask/tests/grid.rs", false, |_| {
+                Ok((source.to_owned(), diff.to_owned()))
+            })
+            .expect("integration test change")
+        };
+        assert!(!changed("", ""));
+        assert!(!changed("// #[test] fn fake() {}\n", "@@ -0,0 +1 @@"));
+        assert!(!changed("/* #[test]\nfn fake() {} */\n", "@@ -0,0 +1,2 @@"));
+        let source = "#[test]\nfn grid() {}\n#[cfg(test)]\nmod tests {\n    fn helper() {}\n}\n";
+        assert!(changed(source, "@@ -0,0 +1 @@"));
+        assert!(changed(source, "@@ -4,0 +5 @@"));
+        assert!(!changed(source, "@@ -2 +2 @@"));
+        assert!(!changed(source, "@@ -4 +4 @@"));
+        assert!(!changed(
+            "#[cfg(test)]\nmod tests {\n    // fn fake() {}\n}\n",
+            "@@ -2,0 +3 @@"
+        ));
     }
 
     #[test]
@@ -738,6 +808,11 @@ mod tests {
             ("xtask/src/custom.rs", ""),
             ("xtask/src/renamed.rs", ""),
             ("xtask/src/production.rs", ""),
+            (
+                "xtask/lib.rs",
+                "#[cfg(test)] #[path = \"tests/grid.rs\"] mod grid;",
+            ),
+            ("xtask/tests/grid.rs", ""),
         ];
         let listing: String = sources
             .iter()
@@ -759,6 +834,7 @@ mod tests {
         assert!(changed("xtask/src/custom.rs"));
         assert!(!changed("xtask/src/renamed.rs"));
         assert!(!changed("xtask/src/production.rs"));
+        assert!(!changed("xtask/tests/grid.rs"));
     }
 
     #[test]
