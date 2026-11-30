@@ -9,9 +9,10 @@
 /docs/security/ @Tobechukwu-Njoku
 
 # Other tier 2 paths (xtask/src/review_tier.rs), anywhere in the tree.
-/.claude/ @Tobechukwu-Njoku
 AGENTS.md @Tobechukwu-Njoku
 CLAUDE.md @Tobechukwu-Njoku
+CLAUDE.local.md @Tobechukwu-Njoku
+.claude/ @Tobechukwu-Njoku
 /CONTRIBUTING.md @Tobechukwu-Njoku
 /SECURITY.md @Tobechukwu-Njoku
 /docs/process/ @Tobechukwu-Njoku

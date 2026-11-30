@@ -21,12 +21,13 @@ enum Tier {
 pub(crate) const POLICY_PATTERNS: &[&str] = &[
     "/.github/",
     "/.githooks/",
-    "/.claude/",
     "/xtask/",
     "/docs/process/",
     "/docs/security/",
     "AGENTS.md",
     "CLAUDE.md",
+    "CLAUDE.local.md",
+    ".claude/",
     "/CONTRIBUTING.md",
     "/SECURITY.md",
     "/deny.toml",
@@ -686,6 +687,9 @@ mod tests {
             "archive/reviews/CLAUDE.md",
             "crates/api/src/AGENTS.md",
             ".claude/skills/review/SKILL.md",
+            "crates/domain/.claude/settings.json",
+            "CLAUDE.local.md",
+            "crates/domain/CLAUDE.local.md",
             ".config/nextest.toml",
             "crates/domain/.config/nextest.toml",
             "clippy.toml",
@@ -702,6 +706,33 @@ mod tests {
                 classify(["docs/roadmap.md", path, "crates/network/src/lib.rs"]),
                 Tier::Policy,
                 "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_policy_pattern_has_a_matching_codeowners_rule() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(root.join(".github/CODEOWNERS")).expect("CODEOWNERS");
+        let policy = std::fs::read_to_string(root.join("xtask/policy/repository.toml"))
+            .expect("repository policy");
+        let policy = policy
+            .parse::<toml_edit::DocumentMut>()
+            .expect("repository policy TOML");
+        let owner = format!(
+            "@{}",
+            policy["policy_owner"].as_str().expect("policy_owner")
+        );
+        let (rules, invalid) = crate::repository::parse_codeowners(&text);
+        assert!(invalid.is_empty(), "{invalid:?}");
+        for &pattern in POLICY_PATTERNS {
+            let rule = rules.iter().rev().find(|rule| rule.pattern == pattern);
+            assert!(
+                rule.is_some_and(|rule| rule
+                    .owners
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(&owner))),
+                "CODEOWNERS needs `{pattern} {owner}`"
             );
         }
     }
