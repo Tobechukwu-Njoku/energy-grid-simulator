@@ -424,8 +424,10 @@ convention (Q-Q-2; relates to Q-N-1/Q-N-2).
   whose publication time is no later than both the valid time and the knowledge
   cut. At valid time 2024-01-11T06:00Z the value is 30 GBP at both cut
   2024-01-11T12:00Z and cut 2024-01-12T00:00Z (the 40 GBP observation is
-  published after the valid time). At valid time 2024-01-12T06:00Z with cut
-  2024-01-12T06:00Z it is 40 GBP. Original cadence and observed/imputed masks
+  published after the valid time). At valid time 2024-01-12T06:00Z, the value
+  is 30 GBP with cut 2024-01-11T12:00Z because the 40 GBP observation was
+  published after that cut. With cut 2024-01-12T06:00Z the value is 40 GBP.
+  Original cadence and observed/imputed masks
   are kept. An observation with a missing publication timestamp, or one later
   than the valid time or cut, is excluded; using it fails. A third observation
   of 50 GBP valid at 2024-01-11T03:00Z with a present but unverified
@@ -685,8 +687,10 @@ redistribution package as well; a clean working tree alone cannot pass the test.
   voltage or MVA base must fail; retain original ohms, kV and MVA metadata.
 - **Steps:** Convert and restore units; recompute endpoint/energy ledgers independently
   in MW/MWh; inject a factor-of-100 percentage error, wrong base and rounded output.
-- **Pass/fail:** Expected 50 MW and the independently correctly rounded canonical
-  binary64 value of 0.1 pu compare exactly; original units/base are retained. Physical residuals
+- **Pass/fail:** The 50 MW and 10%-to-0.1 pu conversions compare exactly.
+  The ohms conversion (17.424 / 174.24 rounds to 0.09999999999999999 in
+  binary64) must be within 2 ULP of the correctly rounded binary64 value
+  of 1/10. Original units and base metadata must match exactly. Physical residuals
   satisfy epsP/epsE per row, not only aggregate cancellation. Every erroneous-base/
   percentage variant fails; unknown bases reject. Test evidence retains unrounded
   numeric values, never derives acceptance from rounded presentation strings.
