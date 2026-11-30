@@ -31,15 +31,16 @@ Owner decisions D-89–D-91 (2026-11-27): Gemini removed; GPT/Claude adversarial
 **Phase:** Build (M0). Requirements engineering complete. Decisions D-1 … D-91 (D-5 superseded by D-23).
 Fable review (`reviews/claude-fable-5-2-2026-11-12.md`) processed in rounds A–C.
 **Code allowed?** **Yes** (D-72, 2026-11-13). Requirements baselined; ADRs 0001–0006 accepted. Current milestone: **M0** (workspace, CI, licence gate).
-**Repo:** public (visibility verified 2026-11-18; required status enforcement remains pending), https://github.com/Tobechukwu-Njoku/energy-grid-simulator
+**Repo:** public (visibility verified 2026-11-18), https://github.com/Tobechukwu-Njoku/energy-grid-simulator
 
 **M0 exit audit (2026-11-18 UTC):** [Evidence and ordered backlog](../process/m0-exit-audit-2026-11-18.md)
 audits main at `0efa30f720dcb7b596b2f6bff5f9b57a1e9be8d0`. M0 remains partial:
 light bootstrap checks and contracts exist, and #81 landed the D-77 evidence
-publication path. Required-status enforcement still needs verification. #53 is
+publication path. The GitHub API confirmed that required status checks are not
+set on `main`. #53 is
 open and conflicting, with revision-15 reconciliation on its branch. #57 and
-#75 closed without merging. D-91 governs reviewer routing and the review-tier
-reform is pending. M0.5 still needs full network/weather handoff. M1 needs
+#75 closed without merging. D-91 governs reviewer routing.
+M0.5 still needs full network/weather handoff. M1 needs
 implemented ingestion and qualified D-65 runner evidence. Milestone acceptance
 remains open.
 

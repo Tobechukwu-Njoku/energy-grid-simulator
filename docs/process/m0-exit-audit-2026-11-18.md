@@ -3,7 +3,7 @@
 **Verdict: M0 is partial, not complete.** The documentation/workspace bootstrap,
 light CPU checks, attribution rejection, dependency checks and solver contract are
 on `main`. PR #81 landed the D-77 review-evidence publication path. Remaining
-closure work includes verifying current-head merge discipline and required-status enforcement. M0.5 has useful
+closure work includes verifying current-head merge discipline and configuring required status checks. M0.5 has useful
 acquisitions but incomplete network/weather coverage. M1 has inventories and
 skeleton crates, not validated ingestion or an activated target runner.
 
@@ -17,9 +17,9 @@ milestone**, not completion of the whole P1 requirement. The exit checklist is
 
 The checklist records evidence from the November 18 snapshot. The PR table and
 backlog reflect the November 30 refresh. D-91 supersedes Gemini assignments.
-Merged Gemini reports remain historical evidence for the heads they cite. The
-review-tier reform is **pending**. Keep publishing reports and coordinator triage
-where the merged gates require them until the reform lands. D-91 routes
+Merged Gemini reports remain historical evidence for the heads they cite.
+Keep publishing reports and coordinator triage where the merged gates require
+them. D-91 routes
 adversarial review to a different provider from the author and keeps independent
 approval cross-provider.
 
@@ -31,12 +31,12 @@ approval cross-provider.
   this snapshot; refresh it before merging.
 - The starting checkout contained #75's unmerged commit. This audit branch was
   created from `origin/main` so it does not accidentally ship that policy change.
-- Repository API confirms **public** visibility and `main.protected = true`.
+- The GitHub API confirms **public** visibility and `main.protected = true`.
+  Required status checks are not set on `main`.
   The branch response exposes empty required-check contexts/checks with
   `enforcement_level = off`; the rulesets list is empty. The detailed protection
   endpoint returns HTTP 404 with the current account, so other protection settings
-  were not independently established. Do not read “protected” as proof that all
-  three required status checks are enforced.
+  were not independently established.
 
 ## M0 exit checklist
 
@@ -44,7 +44,7 @@ approval cross-provider.
 |---|---|---|---|
 | Documentation bootstrap and accepted baseline | **done** | [D-72:78](../requirements/03-decisions-log.md#L78) accepts requirements and ADRs 0001–0006; [Cargo.toml:1](../../Cargo.toml#L1) supplies the workspace; [xtask/src/docs.rs:283](../../xtask/src/docs.rs#L283) checks requirement traceability and [docs.rs:381](../../xtask/src/docs.rs#L381) checks Markdown. | Keep STATUS current. Historical pre-baseline prose in ADR 0001 and old STATUS sections is not current authority; D-72 opened the code gate. |
 | Later CPU CI profile, at M0 scope | **done** | [ci.yml:30](../../.github/workflows/ci.yml#L30) runs Linux fmt/Clippy/nextest/doctests and macOS nextest; [ci.yml:186](../../.github/workflows/ci.yml#L186) aggregates jobs and states explicit N/A for absent numerical, mutation, benchmark and GPU targets. #57 and #75 have successful light CPU runs. | This is the light bootstrap CPU profile. Full B1 reference/mutation/benchmark execution belongs to M1 activation and later implemented components; [ADR 0001:69](../architecture/adr/0001-repo-layout-and-ci-gates.md#L69). Required missing future targets must block their applicable profile. |
-| Independent and adversarial review, with verified triage | **partial** | [Trusted workflow](../../.github/workflows/trusted-gates.yml), [review gate](../../xtask/src/review_gates.rs), [review matrix](../../xtask/policy/review.toml). #23 merged after its [sixth verification](../requirements/reviews/gpt-2026-11-16-pr23-r15-verify-6.md) and [pinned seed:3](ci-bootstrap.toml#L3). | #81 landed direct validation for qualifying evidence-only PRs under D-77. Verify the live gates and publish required current-head review evidence and triage under D-91. The review-tier reform is pending. |
+| Independent and adversarial review, with verified triage | **partial** | [Trusted workflow](../../.github/workflows/trusted-gates.yml), [review gate](../../xtask/src/review_gates.rs), [review matrix](../../xtask/policy/review.toml). #23 merged after its [sixth verification](../requirements/reviews/gpt-2026-11-16-pr23-r15-verify-6.md) and [pinned seed:3](ci-bootstrap.toml#L3). | #81 landed direct validation for qualifying evidence-only PRs under D-77. Verify the live gates and publish required current-head review evidence and triage under D-91. |
 | Attribution rejection and local hook (D-52/D-61) | **done** | [ci.yml:88](../../.github/workflows/ci.yml#L88) scans messages, metadata and additions; [shared rules:1](../../.githooks/attribution-patterns.regex#L1), [hook](../../.githooks/commit-msg), [hook parity tests:1](../../xtask/tests/hook.rs#L1). | Bounded lowercase ordinary-word tool-name gaps remain documented follow-ups below. “Done” means the reviewed M0 gate exists and rejects its supported cases, not universal detection. Do not reopen #23's D-75 review loop. |
 | Dependency policy / licence gate | **done** | [deny.toml:6](../../deny.toml#L6) enables all features, advisory checks, a licence allow-list and runtime bans; [ci.yml:69](../../.github/workflows/ci.yml#L69) uses trusted-main deny policy; [repository policy:23](../../xtask/policy/repository.toml#L23) checks the unreleased workspace licence. | Future native/service/container/frontend artifacts need their own inventories. The placeholder is not a selected public project licence. |
 | NFR-3: enforced autonomous merge gates | **partial** | [NFR-3:259](../requirements/04-requirements.md#L259); [ci.yml:188](../../.github/workflows/ci.yml#L188) rejects non-success required jobs; [trusted-gates.yml:34](../../.github/workflows/trusted-gates.yml#L34) fetches current main/head; [gates.toml:57](../../xtask/policy/gates.toml#L57) names all three required checks. | Required status enforcement is off in the visible branch API response. Until configured, NFR-3.AC5 requires recorded coordinator verification of the current head/base, metadata, all three checks and review/triage immediately before merge. #75's red trusted checks demonstrate why `merge-gates` alone is insufficient. |
@@ -139,16 +139,15 @@ or deployment approval.
 [D-86 and D-91](../requirements/03-decisions-log.md) govern assignment. GPT 6.2
 Sol leads implementation, research and drafting. Claude reviews GPT-authored work
 and performs its adversarial review in a fresh thread. GPT performs adversarial
-review of Claude-authored PRs, and the coordinator triages findings. The review-tier
-reform is pending.
+review of Claude-authored PRs, and the coordinator triages findings.
 
 | Order / milestone | Concrete task and completion evidence | Owner model / review | Dependencies | Owner-only blocker |
 |---|---|---|---|---|
-| 1 / M0 | Verify the merged D-77 implementation from #81 with evidence-only success and rejection of tampering, deletion and mixed payloads. Verify trusted checks on a current candidate. | GPT verifies live gates. | Merged main policy and current candidate head. | Owner approval for protected policy changes if fixes are needed. |
-| 2 / M0 | Verify #53's reconciliation against merged revision 15 if the ledger is retained. Carry relevant task-board items into STATUS and record the NFR-8 inventory and N/A disposition. | GPT verifies reconciliation and inventories. | #23 final verification and seed, current PR states. | Milestone disposition of the inventory. |
-| 3 / M0 | Configure and verify required `merge-gates`, `independent-review`, `policy-approval` with current-head/base discipline; record an actual blocked-red/passing-green check and M0 sign-off. Confirm owner/code-owner approval behavior. | GPT verifies required check enforcement. | Tasks 1–2; all applicable checks/evidence current. | Owner/admin branch protection access and milestone sign-off. D-17 project licence/Q-N-8 deployment terms remain explicitly tracked, not silently selected. |
-| 4 / M0 follow-up | Open bounded follow-up work for encoded keys, original terminator/header replays and lowercase bare names; close already-fixed cases, implement valid residuals in separate protected PRs with positive/negative controls. | GPT implements and verifies follow-ups. | Merged #23 baseline; task 1 for review publication. Independent of D-31 data downloads. | Exact-head owner approval for protected scanner/hook policy edits; no new #23 review round. |
+| 1 / M0 | Verify the merged D-77 implementation from #81 with evidence-only success and rejection of tampering, deletion and mixed payloads. Verify trusted checks on a current candidate. The GitHub API confirmed that required status checks are not set on `main`. | GPT verifies live gates. Claude independently reviews GPT-authored work (D-91). | Merged main policy and current candidate head. | Owner approval for protected policy changes if fixes are needed. |
+| 2 / M0 | Verify #53's reconciliation against merged revision 15 if the ledger is retained. Carry relevant task-board items into STATUS and record the NFR-8 inventory and N/A disposition. | GPT verifies reconciliation and inventories. Claude independently reviews GPT-authored work (D-91). | #23 final verification and seed, current PR states. | Milestone disposition of the inventory. |
+| 3 / M0 | Required status checks are not set on `main` (verified via the GitHub API). Configure and verify required `merge-gates`, `independent-review`, `policy-approval` with current-head/base discipline; record an actual blocked-red/passing-green check and M0 sign-off. Confirm owner/code-owner approval behavior. | GPT verifies required check enforcement. Claude independently reviews GPT-authored work (D-91). | Tasks 1–2; all applicable checks/evidence current. | Owner/admin branch protection access and milestone sign-off. D-17 project licence/Q-N-8 deployment terms remain explicitly tracked, not silently selected. |
+| 4 / M0 follow-up | Open bounded follow-up work for encoded keys, original terminator/header replays and lowercase bare names; close already-fixed cases, implement valid residuals in separate protected PRs with positive/negative controls. | GPT implements and verifies follow-ups. Claude independently reviews GPT-authored work (D-91). | Merged #23 baseline; task 1 for review publication. Independent of D-31 data downloads. | Exact-head owner approval for protected scanner/hook policy edits; no new #23 review round. |
 | 5 / M0.5 | Complete D-31 acquisition and verified coverage/handoff: every GB DNO/voltage area plus all-island Ireland, one common weather year, hashes/terms/rights lineage and missing-parameter ledger. Escalate only evidenced D-71 gaps. | GPT gathers data and drafts the feasibility verdict, with Claude review. | Existing spike/manifests; acquisition plan #60 review; can start public-source work while M0 closes. | CDS terms/account/key; UKPN/SPEN/NPg/ENWL registrations/data approvals; ENTSO-E token for selected missing cross-border series. |
-| 6 / M1 preparation | Finish reviewed #59 acceptance fixtures/#60 plan and dispose Q-P-01–08; pin dated topology/assets/rules, demand identities, losses, calendar/FX and canonical scenario/input/execution hashes. | GPT gathers sources and writes specs, fixtures and ingest code. | Task 5 verified handoff; rights lineage and dated source evidence; owner proxy dispositions before acceptance. | Q-P answers or explicitly accepted equivalents; optional CEDA/Ninja accounts only if selected. |
-| 7 / M1 runner | Provision the confirmed D-65 target and pass every NFR-12.AC1/AC2 negative/isolation test before heavy B1 activation; freeze reviewed workload seeds separately from measured implementation. | GPT writes runner tests and records configuration evidence. | Verified trusted dispatch; target identity/access; reviewed security policy. Can proceed alongside tasks 5–6. | Owner supplies actual hardware/OS/access and authorizes runner installation; no assumed D-48 machine identity. |
-| 8 / M1 delivery | Implement Rust ingest/network/scenario foundations and prove FR-1–5/19/21 inputs, NFR-1/2 identities/numerics on pinned fixtures; run applicable heavy checks only on the qualified target and publish acceptance results. | GPT implements and validates ingestion. | Tasks 3, 5–7; dated complete inputs, approved assumptions and fixture rights. | Remaining source export permissions/Q-P decisions; qualified D-65 runner. Native solving remains M2a, not an invented M1 prerequisite. |
+| 6 / M1 preparation | Finish reviewed #59 acceptance fixtures/#60 plan and dispose Q-P-01–08; pin dated topology/assets/rules, demand identities, losses, calendar/FX and canonical scenario/input/execution hashes. | GPT gathers sources and writes specs, fixtures and ingest code. Claude independently reviews GPT-authored work (D-91). | Task 5 verified handoff; rights lineage and dated source evidence; owner proxy dispositions before acceptance. | Q-P answers or explicitly accepted equivalents; optional CEDA/Ninja accounts only if selected. |
+| 7 / M1 runner | Provision the confirmed D-65 target and pass every NFR-12.AC1/AC2 negative/isolation test before heavy B1 activation; freeze reviewed workload seeds separately from measured implementation. | GPT writes runner tests and records configuration evidence. Claude independently reviews GPT-authored work (D-91). | Verified trusted dispatch; target identity/access; reviewed security policy. Can proceed alongside tasks 5–6. | Owner supplies actual hardware/OS/access and authorizes runner installation; no assumed D-48 machine identity. |
+| 8 / M1 delivery | Implement Rust ingest/network/scenario foundations and prove FR-1–5/19/21 inputs, NFR-1/2 identities/numerics on pinned fixtures; run applicable heavy checks only on the qualified target and publish acceptance results. | GPT implements and validates ingestion. Claude independently reviews GPT-authored work (D-91). | Tasks 3, 5–7; dated complete inputs, approved assumptions and fixture rights. | Remaining source export permissions/Q-P decisions; qualified D-65 runner. Native solving remains M2a, not an invented M1 prerequisite. |
