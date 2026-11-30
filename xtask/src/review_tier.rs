@@ -206,46 +206,82 @@ fn external_test_modules(
     visit(&source.items, &directory, parent, false, files, tests);
 }
 
+/// Lines holding Rust tokens other than doc comments, so blank lines and
+/// comments never count as a test change.
+fn code_lines(source_text: &str) -> HashSet<usize> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+
+    fn is_doc(group: &proc_macro2::Group) -> bool {
+        group.delimiter() == Delimiter::Bracket
+            && matches!(
+                group.stream().into_iter().next(),
+                Some(TokenTree::Ident(ident)) if ident == "doc"
+            )
+    }
+
+    fn walk(stream: TokenStream, lines: &mut HashSet<usize>) {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut index = 0;
+        while index < tokens.len() {
+            // `///` and `//!` arrive as `#[doc = ...]` and `#![doc = ...]`.
+            if let TokenTree::Punct(hash) = &tokens[index]
+                && hash.as_char() == '#'
+            {
+                let bang = matches!(
+                    tokens.get(index + 1),
+                    Some(TokenTree::Punct(punct)) if punct.as_char() == '!'
+                );
+                let group = index + 1 + usize::from(bang);
+                if let Some(TokenTree::Group(attr)) = tokens.get(group)
+                    && is_doc(attr)
+                {
+                    index = group + 1;
+                    continue;
+                }
+            }
+            let token = &tokens[index];
+            if let TokenTree::Group(group) = token {
+                lines.insert(group.span_open().start().line);
+                lines.insert(group.span_close().start().line);
+                walk(group.stream(), lines);
+            } else {
+                let span = token.span();
+                lines.extend(span.start().line..=span.end().line);
+            }
+            index += 1;
+        }
+    }
+
+    let mut lines = HashSet::new();
+    if let Ok(stream) = source_text.parse::<TokenStream>() {
+        walk(stream, &mut lines);
+    }
+    lines
+}
+
 fn rust_test_changed(source_text: &str, diff: &str, integration: bool) -> bool {
     use syn::{spanned::Spanned as _, visit::Visit as _};
 
-    struct TestRanges<'a> {
+    struct TestRanges {
         ranges: Vec<RangeInclusive<usize>>,
-        lines: Vec<&'a str>,
         integration: bool,
         in_test_module: bool,
     }
-    impl TestRanges<'_> {
-        fn record(&mut self, span: proc_macro2::Span) {
-            self.ranges.push(span.start().line..=span.end().line);
-        }
 
-        fn record_marker(&mut self, span: proc_macro2::Span, marker: &str) {
-            let line = span.start().line;
-            if line == span.end().line && self.lines[line - 1].contains(marker) {
-                self.record(span);
-            }
-        }
-    }
-
-    impl<'ast> syn::visit::Visit<'ast> for TestRanges<'_> {
+    impl<'ast> syn::visit::Visit<'ast> for TestRanges {
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            if self.integration {
-                for attr in &item.attrs {
-                    if attr.path().is_ident("test") {
-                        self.record_marker(attr.span(), "#[test]");
-                    }
-                }
-                if self.in_test_module {
-                    self.record_marker(item.sig.fn_token.span, "fn ");
-                }
-            } else if item.attrs.iter().any(|attr| {
+            // Any attribute ending in `test` (`#[test]`, `#[tokio::test]`)
+            // marks a test; in an integration test file, so does any
+            // function inside a `#[cfg(test)]` module.
+            let marked = item.attrs.iter().any(|attr| {
                 attr.path()
                     .segments
                     .last()
                     .is_some_and(|segment| segment.ident == "test")
-            }) {
-                self.record(item.span());
+            });
+            if marked || (self.integration && self.in_test_module) {
+                self.ranges
+                    .push(item.span().start().line..=item.span().end().line);
             }
             syn::visit::visit_item_fn(self, item);
         }
@@ -254,7 +290,8 @@ fn rust_test_changed(source_text: &str, diff: &str, integration: bool) -> bool {
             let enclosing_test_module = self.in_test_module;
             self.in_test_module |= is_test_only(&item.attrs);
             if !self.integration && item.content.is_some() && is_test_only(&item.attrs) {
-                self.record(item.span());
+                self.ranges
+                    .push(item.span().start().line..=item.span().end().line);
             }
             syn::visit::visit_item_mod(self, item);
             self.in_test_module = enclosing_test_module;
@@ -266,21 +303,14 @@ fn rust_test_changed(source_text: &str, diff: &str, integration: bool) -> bool {
     };
     let mut tests = TestRanges {
         ranges: Vec::new(),
-        lines: if integration {
-            source_text.lines().collect()
-        } else {
-            Vec::new()
-        },
         integration,
         in_test_module: false,
     };
     tests.visit_file(&source);
-    added_line_ranges(diff).any(|added| {
-        tests
-            .ranges
-            .iter()
-            .any(|test| added.start() <= test.end() && test.start() <= added.end())
-    })
+    let code = code_lines(source_text);
+    added_line_ranges(diff)
+        .flatten()
+        .any(|line| code.contains(&line) && tests.ranges.iter().any(|test| test.contains(&line)))
 }
 
 /// A conventional `feat` or `fix` title, with an optional scope and `!`,
@@ -736,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn integration_tests_require_added_test_markers() {
+    fn integration_tests_require_code_inside_test_functions() {
         let changed = |source: &str, diff: &str| {
             has_test_change("xtask/tests/grid.rs", false, |_| {
                 Ok((source.to_owned(), diff.to_owned()))
@@ -746,11 +776,47 @@ mod tests {
         assert!(!changed("", ""));
         assert!(!changed("// #[test] fn fake() {}\n", "@@ -0,0 +1 @@"));
         assert!(!changed("/* #[test]\nfn fake() {} */\n", "@@ -0,0 +1,2 @@"));
-        let source = "#[test]\nfn grid() {}\n#[cfg(test)]\nmod tests {\n    fn helper() {}\n}\n";
+        let source = concat!(
+            "#[test]\n",                  // 1
+            "fn grid() {\n",              // 2
+            "    let load = 1;\n",        // 3
+            "\n",                         // 4
+            "    // a comment\n",         // 5
+            "    /* block\n",             // 6
+            "       comment */\n",        // 7
+            "    /// doc comment\n",      // 8
+            "    assert_eq!(load, 1);\n", // 9
+            "}\n",                        // 10
+            "fn helper() -> u8 {\n",      // 11
+            "    1\n",                    // 12
+            "}\n",                        // 13
+            "#[cfg(test)]\n",             // 14
+            "mod tests {\n",              // 15
+            "    fn nested() {\n",        // 16
+            "        let _ = 2;\n",       // 17
+            "    }\n",                    // 18
+            "}\n",                        // 19
+            "#[tokio::test]\n",           // 20
+            "async fn flows() {\n",       // 21
+            "    let _ = 3;\n",           // 22
+            "}\n",                        // 23
+        );
+        // Edits inside an existing test function body count.
+        assert!(changed(source, "@@ -3 +3 @@"));
+        assert!(changed(source, "@@ -9 +9 @@"));
+        assert!(changed(source, "@@ -2 +2 @@"));
         assert!(changed(source, "@@ -0,0 +1 @@"));
-        assert!(changed(source, "@@ -4,0 +5 @@"));
-        assert!(!changed(source, "@@ -2 +2 @@"));
-        assert!(!changed(source, "@@ -4 +4 @@"));
+        // So do edits inside a function in a `#[cfg(test)]` module.
+        assert!(changed(source, "@@ -17 +17 @@"));
+        // A path-qualified test attribute marks a test too.
+        assert!(changed(source, "@@ -22 +22 @@"));
+        assert!(changed(source, "@@ -19,0 +20 @@"));
+        // Blank and comment-only lines never count.
+        assert!(!changed(source, "@@ -4,0 +4,5 @@"));
+        // Code outside test functions does not count.
+        assert!(!changed(source, "@@ -12 +12 @@"));
+        assert!(!changed(source, "@@ -15 +15 @@\n@@ -19 +19 @@"));
+        assert!(!changed(source, "@@ -3 +2,0 @@"));
         assert!(!changed(
             "#[cfg(test)]\nmod tests {\n    // fn fake() {}\n}\n",
             "@@ -2,0 +3 @@"
@@ -784,6 +850,14 @@ mod tests {
         assert!(changed("@@ -7,0 +8,2 @@"));
         assert!(changed("@@ -0,0 +1,12 @@"));
         assert!(!changed("@@ -1 +1 @@\n@@ -10,3 +10,3 @@"));
+        let comment_only = has_test_change("crates/domain/src/grid.rs", false, |_| {
+            Ok((
+                "#[test]\nfn grid() {\n    // note\n\n}\n".to_owned(),
+                "@@ -2,0 +3,2 @@".to_owned(),
+            ))
+        })
+        .expect("inline comment change");
+        assert!(!comment_only);
         assert!(!changed("@@ -4 +3,0 @@"));
     }
 

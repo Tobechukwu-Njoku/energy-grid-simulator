@@ -56,10 +56,11 @@ workflow file. Keep the workflow name-spoof scan.
 
 Build M0 features from the [requirements backlog](../requirements/04-requirements.md),
 each with tests. A `feat` or `fix` title requires a test change. For Rust, this
-means added or modified lines within a `#[test]` function or a `#[cfg(test)]`
-module, or a change to an external test module. A Rust file in a crate’s
-`tests/` directory must add a `#[test]` attribute on a function or a line
-declaring a `fn` inside a `#[cfg(test)]` module. Comments alone do not count.
+means added or modified lines within a test function (any attribute ending in
+`test`, such as `#[test]` or `#[tokio::test]`) or a `#[cfg(test)]` module, or a
+change to an external test module. In a crate’s `tests/` directory, only lines
+within a test function or within a function inside a `#[cfg(test)]` module
+count. Blank lines and comments never count.
 Pause docs and decision PRs unless they unblock a feature. Keep the
 decisions log for product decisions.
 
