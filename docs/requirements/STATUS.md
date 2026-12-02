@@ -1,17 +1,17 @@
 # STATUS
 
-_Last updated: 2026-11-26_
+_Last updated: 2026-11-29_
 
 **Coordinator recovery (2026-11-26, D-86):** GPT 6.2 Sol now leads the bulk of work,
 including code. Claude is reserved for focused cross-provider reviews of GPT PRs;
 Gemini is removed (D-91); GPT gathers data and does adversarial reviews (Claude for GPT-authored PRs). Maximum two
-delegates at once. D-78–D-85 remain pending in PR #87; D-86 records the new owner instruction.
+delegates at once. D-78–D-85 are now recorded in the decisions log; D-86 records the new owner instruction.
 
 Live queue confirmed on 2026-11-26: #81 is mergeable but lacks current independent/
 adversarial evidence and exact-head owner policy approval; build/scanning checks pass.
-#83 conflicts; #87 fails independent-review and documentation gates. #92 is being rebuilt with only its original net changes on current main (D-88),
-preserving newer review documents; provenance, fresh reviews and policy approval remain required. #59/#60 await #87's
-decisions. #78/#57/#53 remain open for relevance assessment. No failing gate is waived;
+#83 conflicts. #92 is being rebuilt with only its original net changes on current main (D-88),
+preserving newer review documents; provenance, fresh reviews and policy approval remain required. #59/#60's Q-P decisions (D-78 to D-85)
+landed on main via #99; #87 closed unmerged. #78/#57/#53 remain open for relevance assessment. No failing gate is waived;
 the coordinator must not merge #81. See `context/threads.md` and `HANDOFF.md` for recovery work.
 
 Coordinator update (2026-11-26): #92 was repaired and pushed at `7a0eb12` as one
@@ -32,6 +32,29 @@ Owner decisions D-89–D-91 (2026-11-27): Gemini removed; GPT/Claude adversarial
 Fable review (`reviews/claude-fable-5-2-2026-11-12.md`) processed in rounds A–C.
 **Code allowed?** **Yes** (D-72, 2026-11-13). Requirements baselined; ADRs 0001–0006 accepted. Current milestone: **M0** (workspace, CI, licence gate).
 **Repo:** private (to go public per D-58 once preconditions are met), https://github.com/Tobechukwu-Njoku/energy-grid-simulator
+
+**M1 acceptance specification (revised 2026-11-18 UTC):**
+[m1-acceptance-tests.md](m1-acceptance-tests.md) specifies **34 cases covering
+10 M1 requirement IDs**, with an AC-level coverage matrix, synthetic/open-commercial
+fixtures, independent numeric oracles and explicit light-CI eligibility. Thirty
+cases are small parsing/data/arithmetic checks; four require the actual D-65
+target admission/isolation boundary before heavy B1 activation. No tests were
+executed and no M1, full-network or solver-validation pass is claimed.
+
+Eight items are flagged: two underspecified policy/oracle items (FX; local numeric
+scale/ledger tolerance/duration rounding), one staged-evidence clarification and
+five data/environment blockers. New open Q-Q-1–Q-Q-3 record proposed defaults as
+ASSUMPTION entries. Dated network/denominators, operational/weather/demand inputs,
+directional losses, proxy rules and actual target provisioning remain unresolved
+as detailed in the inventory and specification. Full FR-2 release evidence stays
+M5; client/runtime obligations stay at their allocated later stages. This session
+changes documentation only and does not alter decisions, requirements or roadmap.
+
+**PR #59 clarification (2026-11-30 UTC):** [m1-acceptance-tests.md](m1-acceptance-tests.md) clarifies the AT-M1-29 2-ULP pass/fail criterion and adds a D-85 knowledge-cut query with an expected result of 30 GBP.
+
+**PR #59 refresh (2026-11-29 UTC):** merged main `1b57def`; the AT-M1-31 review-evidence note now defers to `docs/process/team.md` (D-28/D-53/D-54 as amended by D-91, D-74); D-78–D-85 reconciled in the specification. D-78–D-85 are now in the decisions log, superseding the earlier note that they were pending in PR #87. Documentation only; no M1 execution claimed.
+
+**PR #59 review revision (2026-11-19 UTC):** merged main `b13145f`, retaining both STATUS histories. Reconciled section-Q references, sample-only fixture placement, standby losses, inferred-rating and ohms/pu oracles, binary64 boundaries, FX units, NI assumption Q-Q-4, both years’ DST and PR #58 candidate evidence. D-53/D-54 cited; the requested later review-evidence decision is absent from the source log (which ends at D-76), so no decision or header is invented. Validation: git diff --check and GitHub documentation/provenance gates passed on the substantive revision. Local cargo xtask docs was stopped during slow tooling compilation; no M1 execution claimed.
 
 **PR #71 adversarial triage (2026-11-16 UTC):** verified the zero-finding
 Gemini report against the exact reviewed head and approval logic. Published
